@@ -19,6 +19,41 @@ class MaterialCategory(StrEnum):
     OTHER = "other"
 
 
+class PricingMode(StrEnum):
+    RATE = "rate"  # price per sq ft chosen within the tenant's band for the material
+    COST_PLUS = "cost_plus"  # slab cost + tenant markup + per-sq-ft labor, with a profit floor
+
+
+class SaleType(StrEnum):
+    INSTALLED = "installed"  # design + material + fabrication + installation as one service
+    MATERIAL_ONLY = "material_only"
+    FABRICATION_ONLY = "fabrication_only"
+
+
+class CustomerType(StrEnum):
+    HOMEOWNER = "homeowner"
+    CONTRACTOR = "contractor"
+    BUSINESS = "business"
+
+
+class PropertyUse(StrEnum):
+    RESIDENTIAL = "residential"
+    COMMERCIAL = "commercial"
+
+
+class TaxTreatment(StrEnum):
+    CONSTRUCTION_CONTRACT = "construction_contract"  # no tax line; contractor pays tax on materials
+    RETAIL_SALE = "retail_sale"  # taxable sale to the customer; tax line at the local rate
+    BUSINESS_FIXTURE = "business_fixture"  # taxable; installed fixture for a business
+    NEEDS_REVIEW = "needs_review"  # not decided by the rules; no tax line until a person decides
+
+
+class TermsKind(StrEnum):
+    FIFTY_FIFTY = "fifty_fifty"
+    LUMP_SUM = "lump_sum"
+    SIXTY_FORTY = "sixty_forty"
+
+
 class Customer(BaseModel):
     name: str
     company: str | None = None
@@ -35,6 +70,14 @@ class Piece(BaseModel):
     tentative: bool = False
 
 
+class CustomItem(BaseModel):
+    """A one-off priced line for this job (e.g. a specific sink model, slab transport)."""
+
+    description: str
+    qty: int = Field(default=1, ge=1)
+    unit_price_cents: int = Field(ge=0)
+
+
 class QuoteRequest(BaseModel):
     """Confirmed job inputs. Pricing runs only on a confirmed QuoteRequest."""
 
@@ -46,6 +89,12 @@ class QuoteRequest(BaseModel):
         default=None,
         pattern=r"^[A-Z]{2}$",
         description="Two-letter state for tax lookup; None means the tenant's default state",
+    )
+    project_county: str | None = Field(
+        default=None, description="County for the local sales-tax rate on taxable sales"
+    )
+    quote_date: date | None = Field(
+        default=None, description="Selects the price list in effect; None means today"
     )
     material_category: MaterialCategory
     material_name: str
@@ -59,12 +108,33 @@ class QuoteRequest(BaseModel):
     thickness: str = Field(pattern=r"^(2cm|3cm)$")
     pieces: list[Piece] = Field(default_factory=list)
     sq_ft_override: float | None = Field(default=None, gt=0)
+    pricing_mode: PricingMode = PricingMode.RATE
+    rate_cents_per_sq_ft: int | None = Field(
+        default=None, ge=0, description="Rate mode: price per sq ft chosen by the estimator"
+    )
     slab_count: int | None = Field(default=None, ge=1)
+    slab_unit_cost_cents: int | None = Field(
+        default=None, ge=0, description="Cost-plus mode: supplier cost per slab, after promos"
+    )
+    supplier_tax_bps: int = Field(
+        default=0, ge=0, description="Cost-plus mode: sales tax paid to the supplier, basis points"
+    )
     addons: dict[str, int] = Field(
         default_factory=dict,
         description="Add-on code -> quantity (cutouts, edges, splash, removal)",
     )
+    custom_items: list[CustomItem] = Field(default_factory=list)
     promo_codes: list[str] = Field(default_factory=list)
+    sale_type: SaleType = SaleType.INSTALLED
+    customer_type: CustomerType = CustomerType.HOMEOWNER
+    property_use: PropertyUse = PropertyUse.RESIDENTIAL
+    business_fixture: bool = Field(
+        default=False, description="Installed counter is a fixture used in a business (taxable)"
+    )
+    tax_treatment_override: TaxTreatment | None = Field(
+        default=None, description="Per-job override of the tax rules; always raises a review flag"
+    )
+    terms_override: TermsKind | None = None
     notes: str | None = None
 
 
@@ -98,17 +168,35 @@ class Quote(BaseModel):
     subtotal_cents: int
     tax_cents: int = 0
     total_cents: int
+    sq_ft: float | None = None
+    material_name: str | None = None
+    material_note: str | None = None
+    price_list_id: str | None = None
+    tax_treatment: TaxTreatment | None = None
+    tax_note: str | None = None
+    terms_kind: TermsKind | None = None
     payment_schedule: list[PaymentInstallment] = Field(default_factory=list)
+    card_fee_cents: int | None = None
+    card_total_cents: int | None = None
+    internal_breakdown: list[LineItem] = Field(
+        default_factory=list, description="Cost-plus build-up; internal only, never rendered"
+    )
     flags: list[ReviewFlag] = Field(default_factory=list)
     valid_through: date | None = None
     approved: bool = False
 
 
 class BrandProfile(BaseModel):
-    """Per-tenant branding, applied only when a quote is rendered."""
+    """Per-tenant branding, applied only when a quote is rendered.
+
+    Loaded from the tenant's branding config at render time. Nothing else reads it.
+    """
 
     company_name: str
+    legal_name: str | None = None
+    tagline: str | None = None
     logo_url: HttpUrl | None = None
+    logo_path: str | None = Field(default=None, description="Local logo image (PNG/JPG)")
     primary_color: str = Field(default="#111827", pattern=r"^#[0-9A-Fa-f]{6}$")
     accent_color: str = Field(default="#6B7280", pattern=r"^#[0-9A-Fa-f]{6}$")
     heading_font: str | None = None
@@ -119,3 +207,7 @@ class BrandProfile(BaseModel):
     address: str | None = None
     quote_number_prefix: str = "Q"
     closing_text: str | None = None
+    mark_placement: str | None = Field(
+        default=None,
+        description="Branding-kit slot: where a secondary mark (e.g. a chevron) sits; TBD",
+    )

@@ -1,0 +1,69 @@
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from pypdf import PdfReader
+
+from stone_estimator.pipeline.models import BrandProfile
+from stone_estimator.pipeline.pricebook import PriceBook
+from stone_estimator.pipeline.pricing import price_quote
+from stone_estimator.pipeline.render import RenderError, load_brand_profile, render_quote_pdf
+from stone_estimator.pipeline.tax import TaxTable
+from tests.conftest import make_request
+
+
+def _text(pdf: bytes) -> str:
+    return "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages)
+
+
+@pytest.fixture
+def approved_quote(example_book: PriceBook, tax_table: TaxTable):
+    q = price_quote(make_request(addons={"kitchen_sink_cutout": 1}), example_book, tax_table)
+    return q.model_copy(update={"approved": True, "quote_number": "1001"})
+
+
+def test_renders_one_page_pdf_with_config_branding(approved_quote, data_dir: Path) -> None:
+    brand = load_brand_profile(data_dir, "example")
+    pdf = render_quote_pdf(approved_quote, brand)
+    assert pdf.startswith(b"%PDF")
+    reader = PdfReader(BytesIO(pdf))
+    assert len(reader.pages) == 1
+    text = _text(pdf)
+    assert "Example Countertops Co" in text
+    assert "EX-1001" in text
+    assert "$2,300.00" in text  # 40 x 55.00 + 100.00 cutout
+
+
+def test_branding_comes_only_from_the_profile(approved_quote) -> None:
+    a = _text(render_quote_pdf(approved_quote, BrandProfile(company_name="Zephyr Slab Works")))
+    b = _text(render_quote_pdf(approved_quote, BrandProfile(company_name="Quill Stone Studio")))
+    assert "Zephyr Slab Works" in a and "Zephyr Slab Works" not in b
+    assert "Quill Stone Studio" in b and "Quill Stone Studio" not in a
+    assert "Example Countertops" not in a
+
+
+def test_refuses_unapproved_quote(approved_quote) -> None:
+    draft = approved_quote.model_copy(update={"approved": False})
+    with pytest.raises(RenderError):
+        render_quote_pdf(draft, BrandProfile(company_name="Zephyr Slab Works"))
+    assert render_quote_pdf(draft, BrandProfile(company_name="Z"), allow_draft=True)
+
+
+def test_internal_breakdown_never_rendered(example_book: PriceBook, tax_table: TaxTable) -> None:
+    q = price_quote(
+        make_request(
+            rate_cents_per_sq_ft=None,
+            pricing_mode="cost_plus",
+            slab_count=1,
+            slab_unit_cost_cents=100_000,
+        ),
+        example_book,
+        tax_table,
+    ).model_copy(update={"approved": True})
+    text = _text(render_quote_pdf(q, BrandProfile(company_name="Zephyr Slab Works")))
+    assert "Handling" not in text and "Fabricator and installer" not in text
+
+
+def test_missing_branding_config_errors(data_dir: Path) -> None:
+    with pytest.raises(RenderError):
+        load_brand_profile(data_dir, "t001")  # real tenant branding is not in the repo

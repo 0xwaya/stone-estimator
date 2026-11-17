@@ -5,17 +5,21 @@ built-in templates; the small/large job thresholds are tenant settings with no
 built-in values.
 """
 
-from enum import StrEnum
-
 from pydantic import BaseModel, Field, model_validator
 
-from stone_estimator.pipeline.models import PaymentInstallment
+from stone_estimator.pipeline.models import PaymentInstallment, TermsKind
 
-
-class TermsKind(StrEnum):
-    FIFTY_FIFTY = "fifty_fifty"
-    LUMP_SUM = "lump_sum"
-    SIXTY_FORTY = "sixty_forty"
+__all__ = [
+    "FIFTY_FIFTY",
+    "LUMP_SUM",
+    "SIXTY_FORTY",
+    "TEMPLATES",
+    "TermsKind",
+    "TermsTemplate",
+    "payment_schedule",
+    "select_terms",
+    "select_terms_for_job",
+]
 
 
 class TermsTemplate(BaseModel):
@@ -59,6 +63,35 @@ def select_terms(
     """
     if small_job_max_cents is not None and total_cents <= small_job_max_cents:
         return LUMP_SUM
+    if large_job_min_cents is not None and total_cents >= large_job_min_cents:
+        return SIXTY_FORTY
+    return FIFTY_FIFTY
+
+
+TEMPLATES: dict[TermsKind, TermsTemplate] = {
+    TermsKind.FIFTY_FIFTY: FIFTY_FIFTY,
+    TermsKind.LUMP_SUM: LUMP_SUM,
+    TermsKind.SIXTY_FORTY: SIXTY_FORTY,
+}
+
+
+def select_terms_for_job(
+    sq_ft: float,
+    total_cents: int,
+    small_job_max_sq_ft: float | None = None,
+    large_job_min_sq_ft: float | None = None,
+    large_job_min_cents: int | None = None,
+) -> TermsTemplate:
+    """Pick a template from job size in sq ft (and optionally dollars). Default is 50/50.
+
+    - sq_ft <= small_job_max_sq_ft -> lump sum (agreed rule: jobs of 10 sq ft or less)
+    - sq_ft >= large_job_min_sq_ft, or total >= large_job_min_cents -> 60/40 (threshold TBD)
+    All thresholds come from tenant config; None turns that rule off.
+    """
+    if small_job_max_sq_ft is not None and sq_ft <= small_job_max_sq_ft:
+        return LUMP_SUM
+    if large_job_min_sq_ft is not None and sq_ft >= large_job_min_sq_ft:
+        return SIXTY_FORTY
     if large_job_min_cents is not None and total_cents >= large_job_min_cents:
         return SIXTY_FORTY
     return FIFTY_FIFTY

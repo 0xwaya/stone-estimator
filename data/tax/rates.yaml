@@ -1,0 +1,20 @@
+# Sales and use tax rates, basis points (1 bp = 0.01%). Research snapshot Nov 17, 2026.
+# Sources: Ohio Department of Taxation rate tables (Q4 2026; no change announced for Jan 1, 2027);
+#          Kentucky Department of Revenue; Indiana Department of Revenue.
+# CPA MUST CONFIRM BEFORE TAX LOGIC SHIPS. Not tax or legal advice.
+effective_from: 2026-10-01
+states:
+  OH:
+    state_bps: 575
+    counties:            # combined state + county rate
+      hamilton: 780
+      butler: 650
+      clermont: 675
+      warren: 725
+      montgomery: 750
+  KY:
+    state_bps: 600
+    counties: {}
+  IN:
+    state_bps: 700
+    counties: {}

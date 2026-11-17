@@ -7,9 +7,6 @@ from stone_estimator.pipeline import (
     Quote,
     QuoteRequest,
     parse_intake,
-    price_quote,
-    render_quote_pdf,
-    review_quote,
 )
 
 
@@ -51,20 +48,6 @@ def test_models_validate() -> None:
     assert BrandProfile(company_name="Example Co").quote_number_prefix == "Q"
 
 
-def test_stubs_raise_not_implemented() -> None:
-    request = _request()
-    quote = Quote(
-        tenant_id="tenant-test",
-        request=request,
-        line_items=[],
-        subtotal_cents=0,
-        total_cents=0,
-    )
+def test_intake_is_still_a_stub() -> None:
     with pytest.raises(NotImplementedError):
         parse_intake("tenant-test", "notes")
-    with pytest.raises(NotImplementedError):
-        price_quote(request, {})
-    with pytest.raises(NotImplementedError):
-        review_quote(quote, {})
-    with pytest.raises(NotImplementedError):
-        render_quote_pdf(quote, BrandProfile(company_name="Example Co"))

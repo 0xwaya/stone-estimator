@@ -1,0 +1,12 @@
+# Fake branding for tests and demos. Real tenant branding lives outside this repo
+# (STONE_ESTIMATOR_TENANT_DATA_DIR) and is applied only when a PDF is rendered.
+company_name: "Example Countertops Co"
+legal_name: "Example Countertops LLC"
+tagline: "Sample tagline"
+primary_color: "#1F2937"
+accent_color: "#B45309"
+contact_email: "quotes@example.com"
+contact_phone: "(555) 010-0000"
+address: "100 Example Ave, Sampletown, OH 00000"
+quote_number_prefix: "EX"
+closing_text: "Thank you for the opportunity."

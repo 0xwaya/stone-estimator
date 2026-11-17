@@ -1,0 +1,17 @@
+# Branding kit placeholder (product-level slot, not any tenant's brand).
+# The branding kit has NOT been located yet. Fill these slots when it is found.
+# Keep this kit fully separate from every tenant's own branding config.
+kit_status: not_located
+logo:
+  primary: null          # path to the main logo file (SVG/PNG)
+  icon: null             # square mark for small sizes
+colors:
+  primary: null          # hex, e.g. "#000000"
+  accent: null
+  neutral: null
+typography:
+  heading_font: null
+  body_font: null
+chevron_mark:
+  asset: null            # chevron mark file, if the kit has one
+  placement: null        # where it sits on a quote (e.g. header-left); TBD

@@ -1,0 +1,36 @@
+# Fake price book for tests and demos. Every number here is a TEST VALUE.
+tenant_id: example
+currency: USD
+default_state: OH
+confirmed_by_owner: false
+price_lists:
+  - id: "test-1"
+    effective_from: 2026-01-01
+    materials:
+      granite:   {thickness: 3cm, min_cents_per_sq_ft: 4000, max_cents_per_sq_ft: 5000}
+      quartz:    {thickness: 3cm, min_cents_per_sq_ft: 5000, max_cents_per_sq_ft: 6000}
+      quartzite: {thickness: 3cm, min_cents_per_sq_ft: 6000, max_cents_per_sq_ft: 9000}
+      marble:    {thickness: 3cm, min_cents_per_sq_ft: 6000, max_cents_per_sq_ft: 9000}
+    addons:
+      kitchen_sink_cutout: {description: "Kitchen sink cutout", unit_price_cents: 10000}
+      sink_basic:          {description: "Basic kitchen sink", unit_price_cents: 9000}
+cost_plus:
+  slab_markup_bps: 1000
+  fab_install_cents_per_sq_ft: 1500
+  fabricator_installer_cents_per_sq_ft: 1500
+  min_profit_cents: 80000
+  min_profit_small_job_cents: 40000
+  small_job_max_sq_ft: 30
+terms:
+  small_job_max_sq_ft: 10
+  large_job_min_sq_ft: 100
+  large_job_min_cents: null
+payment:
+  card_fee_bps: 250
+  cash_discount: false
+overrides:
+  - code: free_sink_test
+    kind: free_item
+    addon: sink_basic
+    description: "Test promotion: basic sink free"
+    conditions: {area: kitchen, min_sq_ft: 40}
