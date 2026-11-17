@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from stone_estimator import __version__
+from stone_estimator.api.estimate import router as estimate_router
 from stone_estimator.config import get_settings
 
 
@@ -20,7 +21,8 @@ def create_app() -> FastAPI:
     def health() -> HealthResponse:
         return HealthResponse(status="ok", version=__version__)
 
-    # TODO: mount the quote pipeline routes (intake, price, review, render) here.
+    app.include_router(estimate_router)
+    # TODO: intake, quotes (save/approve) and PDF routes.
     return app
 
 
