@@ -23,7 +23,8 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: stone_estimator
         ports:
-          - 5432:5432
+          # Trust auth has no password. Publish only on localhost; tests use that URL.
+          - "127.0.0.1:5432:5432"
         options: >-
           --health-cmd "pg_isready -U postgres -d stone_estimator"
           --health-interval 10s
