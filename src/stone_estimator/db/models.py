@@ -1,7 +1,8 @@
 """ORM models. Money in integer cents. Tenant-scoped tables carry tenant_id.
 
 Composite foreign keys (tenant_id, id) make it impossible to attach one tenant's quote
-to another tenant's customer, even by mistake.
+to another tenant's customer, even by mistake. Postgres row-level security is applied
+by the Alembic migration, not by these classes.
 """
 
 from datetime import UTC, datetime
@@ -70,3 +71,8 @@ class QuoteRow(Base):
     total_cents: Mapped[int] = mapped_column(Integer)
     snapshot: Mapped[dict] = mapped_column(JSON, doc="Frozen priced Quote; never recomputed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+def tenant_scoped_table_names() -> tuple[str, ...]:
+    """Tables that carry tenant_id. The tenants registry is not one of them."""
+    return tuple(table.name for table in Base.metadata.sorted_tables if "tenant_id" in table.c)

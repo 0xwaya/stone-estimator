@@ -77,8 +77,21 @@ GET  /v1/quotes/{id}/pdf -> pipeline/render.py render_quote_pdf(quote, brand: Br
 | Tax | `src/stone_estimator/pipeline/tax.py`, `data/tax/rates.yaml` | Prototype done; **CPA must confirm before it ships** |
 | Review | `src/stone_estimator/pipeline/review.py` | Basic flags |
 | Render | `src/stone_estimator/pipeline/render.py` (ReportLab) | Prototype done |
-| Persistence | `src/stone_estimator/db/`, `migrations/` | Prototype done (SQLite dev, Postgres-ready) |
+| Persistence | `src/stone_estimator/db/`, `migrations/` | Prototype done. SQLite for dev and unit tests; Postgres row-level security on tenant-scoped tables |
 | App and config | `src/stone_estimator/main.py`, `api/estimate.py`, `config.py` | `GET /health`, `POST /v1/estimate/check` |
+
+### Database
+
+SQLite stays the default for local development and the unit tests (`STONE_ESTIMATOR_DATABASE_URL`, default `sqlite:///./stone_estimator.db`). Postgres (`postgresql+psycopg`, extra `postgres`) is the production database. Alembic upgrades both. On Postgres, Alembic uses `STONE_ESTIMATOR_MIGRATION_DATABASE_URL` when that is set (the table owner, which can create roles and policies) and otherwise `STONE_ESTIMATOR_DATABASE_URL`.
+
+Tenant isolation has two layers:
+
+1. `TenantRepository` adds `tenant_id` to every query.
+2. Postgres row-level security on every tenant-scoped table (`customers`, `quotes`). Policies are `tenant_id = current_setting('app.tenant_id', true)`, with `ENABLE` and `FORCE ROW LEVEL SECURITY`, granted to the non-owner login role `stone_estimator_app` (`NOSUPERUSER`, `NOBYPASSRLS`). The `tenants` registry has no `tenant_id` column. Its policy matches `id` to the same setting, and the app role has `SELECT` only.
+
+The running app must not connect as a superuser or as the table owner. `get_db` (header `X-Tenant-Id`) and `open_tenant_session()` bind the session before it queries. Each transaction runs `SELECT set_config('app.tenant_id', :tenant_id, true)`, which is `SET LOCAL`: the setting ends with the transaction, so a pooled connection cannot carry a tenant into the next request. With the setting unset, policies match nothing and writes fail. A Postgres session that was not bound raises before it queries. `GET /health` and `POST /v1/estimate/check` do not open a session.
+
+Set the app role password outside the repo, as the table owner, with `ALTER ROLE`. Do not store that password in the repository. `STONE_ESTIMATOR_APP_DB_ROLE` overrides the role name (default `stone_estimator_app`); use the same value for `alembic upgrade` and the running app. `docker-compose.yml` starts Postgres on `127.0.0.1` with trust authentication for local runs. Do not publish that port beyond the machine. Integration tests read `STONE_ESTIMATOR_TEST_DATABASE_URL` (a superuser URL), create a temporary database, and skip when that URL is unset or Postgres is unreachable. They prove a raw SQL session, not the repository, cannot read, write, or link another tenant's rows.
 
 Branding: applied only inside `render_quote_pdf` from the tenant's `BrandProfile`. Nothing else reads branding. The default layout is neutral (no logo, neutral colors from `BrandProfile` defaults).
 
@@ -151,7 +164,7 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 | Ohio county rates | `data/tax/rates.yaml` has five counties (Q4 2026). Decide coverage and a quarterly update owner. |
 | Tear-out, edge upgrades, backsplash prices | Not on any list; add price-book entries when known. |
 | Branding kit | Not located. Slots in `data/branding/kit-placeholder.yaml`; keep it separate from tenant branding. |
-| Postgres RLS | Add row-level security on `tenant_id` when moving to Postgres/Supabase (second layer behind the repository). |
+| Postgres RLS | Done. Forced row-level security on tenant-scoped tables for the non-owner app role, bound per transaction with `app.tenant_id`. See [Database](#database). |
 | Hosting | Build a container image (`Dockerfile`, `uvicorn` on port 8000). Host choice is Edward's. |
 
 ## 6. Parallel workstreams

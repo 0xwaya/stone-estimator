@@ -38,6 +38,9 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "postgres: integration tests that need STONE_ESTIMATOR_TEST_DATABASE_URL",
+]
 
 [tool.ruff]
 line-length = 100
