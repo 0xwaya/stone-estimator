@@ -6,7 +6,11 @@ Estimating and quoting for stone and countertop contractors. A job goes in (cust
 - Pricing and review are deterministic code. An AI model is used only to turn free-text intake into a draft that the user confirms.
 - Branding is applied only at render time, from the tenant's `BrandProfile`.
 
-Status: scaffold. The pipeline stages are typed stubs.
+Status: scaffold. Deposit terms and the material substitution rule are implemented and tested; intake, pricing, review and render are typed stubs.
+
+- Build instructions for coding agents: [HANDOFF.md](HANDOFF.md)
+- Coordination board: [STATUS.md](STATUS.md)
+- Product and production plan: [docs/production-plan.md](docs/production-plan.md)
 
 ## Requirements
 
@@ -43,6 +47,8 @@ ruff format --check .
 .
 ├── .github/workflows/ci.yml        # ruff + pytest on Python 3.12 and 3.13
 ├── .env.example                    # settings names, no secrets
+├── HANDOFF.md                      # build instructions for coding agents
+├── STATUS.md                       # workstream claims and status
 ├── docs/production-plan.md         # product and production plan
 ├── pyproject.toml                  # pinned dependencies, ruff and pytest config
 ├── src/stone_estimator/
@@ -52,13 +58,17 @@ ruff format --check .
 │   └── pipeline/
 │       ├── __init__.py             # intake -> pricing -> review -> render
 │       ├── models.py               # QuoteRequest, LineItem, Quote, BrandProfile, ...
+│       ├── materials.py            # material substitution rule (implemented)
+│       ├── terms.py                # deposit templates and installment math (implemented)
 │       ├── intake.py               # form or free text -> draft QuoteRequest
 │       ├── pricing.py              # deterministic pricing, integer cents
 │       ├── review.py               # deterministic sanity flags before approval
 │       └── render.py               # branded quote PDF from a BrandProfile
 └── tests/
     ├── test_health.py
-    └── test_pipeline_stubs.py
+    ├── test_materials.py
+    ├── test_pipeline_stubs.py
+    └── test_terms.py
 ```
 
 ## Configuration

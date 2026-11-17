@@ -15,6 +15,7 @@ class MaterialCategory(StrEnum):
     GRANITE = "granite"
     QUARTZITE = "quartzite"
     MARBLE = "marble"
+    CHEVRON = "chevron"  # TODO: category and price band to be defined (see HANDOFF.md open items)
     OTHER = "other"
 
 
@@ -41,8 +42,20 @@ class QuoteRequest(BaseModel):
     customer: Customer
     project_name: str
     project_address: str
+    project_state: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z]{2}$",
+        description="Two-letter state for tax lookup; None means the tenant's default state",
+    )
     material_category: MaterialCategory
     material_name: str
+    specified_material: str | None = Field(
+        default=None, description="Material as written in the spec or drawings, e.g. 'Corian'"
+    )
+    material_override: bool = Field(
+        default=False,
+        description="Per-job override: quote the specified material as written, skip substitution",
+    )
     thickness: str = Field(pattern=r"^(2cm|3cm)$")
     pieces: list[Piece] = Field(default_factory=list)
     sq_ft_override: float | None = Field(default=None, gt=0)
