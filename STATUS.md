@@ -13,6 +13,7 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 | WS3 | PDF render | `scaffold/fastapi` | 0xwaya Bot | ready for review | | Nov 17, 2026 | ReportLab; branding only from the tenant's branding config at render time; refuses unapproved quotes |
 | WS4 | Platform: tenants, persistence, auth, API | `scaffold/fastapi` | 0xwaya Bot | in progress | | Nov 17, 2026 | Done: SQLAlchemy models, Alembic migration, tenant-scoped repository, `POST /v1/estimate/check`. Next: save/approve/PDF routes, API keys per tenant, Dockerfile, Postgres RLS |
 | WS5 | Tests and CI | `feat/ci` | | open | | | Suite green locally (ruff + pytest); CI workflow unchanged |
+| WS6 | Postgres tenant isolation | `feat/postgres-rls` | 0xwaya Bot | claimed | | Nov 17, 2026 | RLS on `tenant_id` for every tenant-scoped table |
 
 ## Done on Nov 17, 2026
 
