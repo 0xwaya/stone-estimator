@@ -11,15 +11,16 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 | WS1 | Intake API | `feat/intake` | | open | | | `parse_intake` still a stub |
 | WS2 | Pricing and review | `scaffold/fastapi` | 0xwaya Bot | ready for review | | Nov 17, 2026 | Rate + cost-plus pricing, dated price lists, overrides, tax treatment, review flags. 8 past quotes reproduced to the cent; 3 xfail with reasons. Tax: CPA must confirm before it ships |
 | WS3 | PDF render | `scaffold/fastapi` | 0xwaya Bot | ready for review | | Nov 17, 2026 | ReportLab; branding only from the tenant's branding config at render time; refuses unapproved quotes |
-| WS4 | Platform: tenants, persistence, auth, API | `scaffold/fastapi` | 0xwaya Bot | in progress | | Nov 17, 2026 | Done: SQLAlchemy models, Alembic migration, tenant-scoped repository, `POST /v1/estimate/check`. Next: save/approve/PDF routes, API keys per tenant, Dockerfile, Postgres RLS |
+| WS4 | Platform: tenants, persistence, auth, API | `scaffold/fastapi` | 0xwaya Bot | in progress | | Nov 17, 2026 | Done: SQLAlchemy models, Alembic migration, tenant-scoped repository, `POST /v1/estimate/check`. Postgres RLS is WS6. Next: save/approve/PDF routes, API keys per tenant, Dockerfile |
 | WS5 | Tests and CI | `feat/ci` | | open | | | Suite green locally (ruff + pytest); CI workflow unchanged |
-| WS6 | Postgres tenant isolation | `feat/postgres-rls` | 0xwaya Bot | claimed | | Nov 17, 2026 | RLS on `tenant_id` for every tenant-scoped table |
+| WS6 | Postgres tenant isolation | `feat/postgres-rls` | 0xwaya Bot | done | | Nov 17, 2026 | FORCE RLS on tenant-scoped tables, non-owner role `stone_estimator_app`, per-transaction `app.tenant_id`. Postgres tests skip without a server. docker-compose and CI service added |
 
 ## Done on Nov 17, 2026
 
 - Docs aligned on Python + FastAPI; tax section with CPA flag; branding-kit placeholder.
 - First tenant's price book imported from Stone Bot's price lists (`data/tenants/t001/pricebook.yaml`, unconfirmed).
 - Ohio tax treatment and Q4 2026 county rates (`data/tax/rates.yaml`).
+- Postgres row-level security on tenant-scoped tables (`feat/postgres-rls`).
 
 ## Waiting on Edward
 

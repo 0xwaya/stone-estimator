@@ -21,8 +21,16 @@ from stone_estimator.db.models import Base  # noqa: E402
 
 target_metadata = Base.metadata
 
+
+def _migration_url() -> str:
+    """Owner URL when set, otherwise the app URL. ConfigParser treats % as interpolation."""
+    settings = get_settings()
+    url = settings.migration_database_url or settings.database_url
+    return url.replace("%", "%%")
+
+
 if not config.get_main_option("sqlalchemy.url"):
-    config.set_main_option("sqlalchemy.url", get_settings().database_url)
+    config.set_main_option("sqlalchemy.url", _migration_url())
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

@@ -1,7 +1,8 @@
 """Tenant-scoped repository. The only sanctioned way to read or write tenant data.
 
 Every query is filtered by the repository's tenant_id; there is no method that takes a
-different tenant. Row-level security in Postgres is the planned second layer.
+different tenant. On Postgres, row-level security is the second layer: the session must
+already be bound to this tenant (see bind_tenant / get_db).
 """
 
 from sqlalchemy import select
@@ -26,6 +27,9 @@ class TenantRepository:
     def __init__(self, session: Session, tenant_id: str) -> None:
         if not tenant_id:
             raise ValueError("tenant_id is required")
+        bound = session.info.get("tenant_id")
+        if bound is not None and bound != tenant_id:
+            raise PermissionError("session is bound to a different tenant")
         self.session = session
         self.tenant_id = tenant_id
 
