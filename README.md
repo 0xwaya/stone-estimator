@@ -1,12 +1,71 @@
 # Stone Estimator
 
-Estimating and quoting for stone and countertop contractors. Enter a job (customer, material, square footage, edges, cutouts, backsplash, removal) and get a priced, branded quote PDF in minutes, reviewed and approved by a person before it goes out.
+Estimating and quoting for stone and countertop contractors. A job goes in (customer, material, pieces and square footage, edges, cutouts, backsplash, removal) and a priced, branded quote PDF comes out, approved by a person before it is sent.
 
-- Built as a standalone, multi-tenant product: each company has its own price book, branding, terms and deposit rules.
-- Urban Stone Collective is the first customer and the training ground: its real jobs and quotes calibrate and validate the estimator.
-- Pricing is deterministic code. AI is only used to read and parse job intake, and the user confirms its output.
-- Planned stack: Next.js on Vercel with Supabase.
+- Multi-tenant: each company has its own price book, terms and branding.
+- Pricing and review are deterministic code. An AI model is used only to turn free-text intake into a draft that the user confirms.
+- Branding is applied only at render time, from the tenant's `BrandProfile`.
 
-Status: planning. Target launch: Mon Dec 28, 2026.
+Status: scaffold. The pipeline stages are typed stubs.
 
-See the [production plan](docs/production-plan.md), including the [Product](docs/production-plan.md#product) section and the [Cursor Collaboration Setup](docs/production-plan.md#cursor-collaboration-setup).
+## Requirements
+
+- Python 3.12 or newer
+
+## Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e '.[dev]'
+cp .env.example .env   # optional; holds no secrets
+```
+
+## Run
+
+```bash
+uvicorn stone_estimator.main:app --reload
+```
+
+Then open http://127.0.0.1:8000/health or the API docs at http://127.0.0.1:8000/docs.
+
+## Test and lint
+
+```bash
+pytest
+ruff check .
+ruff format --check .
+```
+
+## Project layout
+
+```text
+.
+├── .github/workflows/ci.yml        # ruff + pytest on Python 3.12 and 3.13
+├── .env.example                    # settings names, no secrets
+├── docs/production-plan.md         # product and production plan
+├── pyproject.toml                  # pinned dependencies, ruff and pytest config
+├── src/stone_estimator/
+│   ├── __init__.py                 # package version
+│   ├── config.py                   # pydantic-settings (STONE_ESTIMATOR_* env vars)
+│   ├── main.py                     # FastAPI app, GET /health
+│   └── pipeline/
+│       ├── __init__.py             # intake -> pricing -> review -> render
+│       ├── models.py               # QuoteRequest, LineItem, Quote, BrandProfile, ...
+│       ├── intake.py               # form or free text -> draft QuoteRequest
+│       ├── pricing.py              # deterministic pricing, integer cents
+│       ├── review.py               # deterministic sanity flags before approval
+│       └── render.py               # branded quote PDF from a BrandProfile
+└── tests/
+    ├── test_health.py
+    └── test_pipeline_stubs.py
+```
+
+## Configuration
+
+Settings are read from environment variables prefixed with `STONE_ESTIMATOR_` (or a local `.env` file):
+
+| Variable | Default | Notes |
+|---|---|---|
+| `STONE_ESTIMATOR_ENVIRONMENT` | `development` | `development`, `test` or `production` |
+| `STONE_ESTIMATOR_LOG_LEVEL` | `INFO` | |
