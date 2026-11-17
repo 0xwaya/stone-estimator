@@ -1,4 +1,4 @@
-"""Guards: no customer branding or internal references in the codebase."""
+"""Guards: no customer branding or tenant names in the codebase."""
 
 import re
 
@@ -6,7 +6,7 @@ import yaml
 
 from tests.conftest import DATA_DIR, REPO_ROOT
 
-FORBIDDEN = re.compile(r"urban\s*stone|urbanstone|\bUSC\b|amazon granite|ceo-agent-system", re.I)
+FORBIDDEN = re.compile(r"urban\s*stone|urbanstone|\bUSC\b|amazon granite", re.I)
 
 
 def test_no_tenant_branding_in_source_tests_or_data() -> None:

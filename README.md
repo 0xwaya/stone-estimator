@@ -6,7 +6,11 @@ Estimating and quoting for stone and countertop contractors. A job goes in (cust
 - Pricing and review are deterministic code. An AI model is used only to turn free-text intake into a draft that the user confirms.
 - Branding is applied only at render time, from the tenant's `BrandProfile`.
 
-Status: scaffold. Deposit terms and the material substitution rule are implemented and tested; intake, pricing, review and render are typed stubs.
+Built with **Python 3.12+ and FastAPI** (a Next.js app was considered and dropped).
+
+Status (Nov 17, 2026): prototype. Pricing engine (rate and cost-plus, integer cents), tax treatment, deposit terms, Corian rule, quote PDF render, tenant-scoped database and `POST /v1/estimate/check` are implemented and tested; past quotes are reproduced to the cent. Intake, saving/approving quotes, auth and deployment are next.
+
+> **Tax logic: CPA must confirm before it ships. Not tax or legal advice.** See [docs/production-plan.md#sales-tax](docs/production-plan.md#sales-tax).
 
 - Build instructions for coding agents: [HANDOFF.md](HANDOFF.md)
 - Coordination board: [STATUS.md](STATUS.md)
@@ -28,10 +32,24 @@ cp .env.example .env   # optional; holds no secrets
 ## Run
 
 ```bash
+alembic upgrade head            # creates the local SQLite database (STONE_ESTIMATOR_DATABASE_URL)
 uvicorn stone_estimator.main:app --reload
 ```
 
-Then open http://127.0.0.1:8000/health or the API docs at http://127.0.0.1:8000/docs.
+Then open http://127.0.0.1:8000/docs. Endpoints:
+
+- `GET /health`
+- `POST /v1/estimate/check`: validates and prices an estimate request without saving it. Returns priced line items, deposit schedule, tax treatment with the CPA note, cash/Zelle and card totals, and warnings (for example a Corian spec quoted as Carrara-look quartz).
+
+Example (fake `example` tenant):
+
+```bash
+curl -s localhost:8000/v1/estimate/check -H 'content-type: application/json' -d '{
+  "tenant_id": "example", "customer": {"name": "Test"}, "project_name": "Demo",
+  "project_address": "1 Example St", "project_state": "OH", "material_category": "quartz",
+  "material_name": "Example White", "thickness": "3cm", "sq_ft_override": 40,
+  "rate_cents_per_sq_ft": 5500, "addons": {"kitchen_sink_cutout": 1}}'
+```
 
 ## Test and lint
 
@@ -46,30 +64,23 @@ ruff format --check .
 ```text
 .
 ├── .github/workflows/ci.yml        # ruff + pytest on Python 3.12 and 3.13
-├── .env.example                    # settings names, no secrets
-├── HANDOFF.md                      # build instructions for coding agents
-├── STATUS.md                       # workstream claims and status
-├── docs/production-plan.md         # product and production plan
+├── alembic.ini, migrations/        # database migrations
+├── data/
+│   ├── branding/kit-placeholder.yaml   # branding-kit slots (kit not located yet)
+│   ├── tax/rates.yaml                  # state/county sales-tax rates (CPA to confirm)
+│   └── tenants/<id>/                   # pricebook.yaml (+ branding.yaml for the fake tenant)
+├── HANDOFF.md, STATUS.md, docs/production-plan.md
 ├── pyproject.toml                  # pinned dependencies, ruff and pytest config
 ├── src/stone_estimator/
-│   ├── __init__.py                 # package version
-│   ├── config.py                   # pydantic-settings (STONE_ESTIMATOR_* env vars)
-│   ├── main.py                     # FastAPI app, GET /health
-│   └── pipeline/
-│       ├── __init__.py             # intake -> pricing -> review -> render
-│       ├── models.py               # QuoteRequest, LineItem, Quote, BrandProfile, ...
-│       ├── materials.py            # material substitution rule (implemented)
-│       ├── terms.py                # deposit templates and installment math (implemented)
-│       ├── intake.py               # form or free text -> draft QuoteRequest
-│       ├── pricing.py              # deterministic pricing, integer cents
-│       ├── review.py               # deterministic sanity flags before approval
-│       └── render.py               # branded quote PDF from a BrandProfile
-└── tests/
-    ├── test_health.py
-    ├── test_materials.py
-    ├── test_pipeline_stubs.py
-    └── test_terms.py
+│   ├── main.py, config.py
+│   ├── api/estimate.py             # POST /v1/estimate/check
+│   ├── db/                         # SQLAlchemy models, session, tenant-scoped repository
+│   └── pipeline/                   # models, materials, terms, pricebook, pricing, tax,
+│                                   # review, render, intake (stub)
+└── tests/                          # unit, golden past quotes, tax, render, db, api, guards
 ```
+
+Branding is applied only when a PDF is rendered, from the tenant's branding config. Real tenants' branding lives outside this repo: point `STONE_ESTIMATOR_DATA_DIR` at a directory with `tenants/<id>/branding.yaml`.
 
 ## Configuration
 
@@ -79,3 +90,5 @@ Settings are read from environment variables prefixed with `STONE_ESTIMATOR_` (o
 |---|---|---|
 | `STONE_ESTIMATOR_ENVIRONMENT` | `development` | `development`, `test` or `production` |
 | `STONE_ESTIMATOR_LOG_LEVEL` | `INFO` | |
+| `STONE_ESTIMATOR_DATA_DIR` | `data` | Tax rates and per-tenant price books / branding |
+| `STONE_ESTIMATOR_DATABASE_URL` | `sqlite:///./stone_estimator.db` | Use `postgresql+psycopg://...` in production (`pip install -e '.[postgres]'`) |

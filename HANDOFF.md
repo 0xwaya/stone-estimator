@@ -1,6 +1,6 @@
 # HANDOFF: build Stone Estimator to production by Tue Dec 1, 2026
 
-This file is self-contained. A coding agent (Cursor, Copilot, Grok or another bot) should be able to execute it without asking questions. Where a business value is not known yet, this file says exactly what to do instead (make it config and fail closed). Background and product context: [docs/production-plan.md](docs/production-plan.md). Coordination: [STATUS.md](STATUS.md).
+**Stack: Python 3.12+ / FastAPI** (a Next.js app was considered and dropped on Nov 17, 2026; don't add one). This file is self-contained. A coding agent (Cursor, Copilot, Grok or another bot) should be able to execute it without asking questions. Where a business value is not known yet, this file says exactly what to do instead (make it config and fail closed). Background and product context: [docs/production-plan.md](docs/production-plan.md). Coordination: [STATUS.md](STATUS.md).
 
 ## 0. Ground rules for every agent
 
@@ -8,7 +8,7 @@ This file is self-contained. A coding agent (Cursor, Copilot, Grok or another bo
 2. Before writing code, claim your workstream in [STATUS.md](STATUS.md) (one commit on your branch that edits only your row) and open or comment on a GitHub issue named `WS<n>: <workstream>`.
 3. Only edit files your workstream owns (section 6). If you need a change in a file you don't own, open an issue tagged with the owning workstream and code against the current contract meanwhile. Don't block on other agents.
 4. No secrets in the repo. `.env.example` holds names only.
-5. No customer branding, names, colors, emails, prices or quote-number prefixes in code, tests or config committed to the repo. Tenant data is loaded at runtime. Client-specific rules are tenant or job overrides (section 4.6).
+5. No customer branding, names, colors, emails or quote-number prefixes in code or tests (`tests/test_brand_free_core.py` enforces it). Tenant price data lives only in `data/tenants/<id>/` (this repo is private; move that folder out before the repo is ever made public). Raw margins live only in price-book data, never in docs. Real tenants' branding lives outside the repo (`STONE_ESTIMATOR_DATA_DIR`). Client-specific rules are tenant or job overrides (section 4.6). Keep this repo independent of other internal repos.
 6. Every PR-ready branch passes `ruff check .`, `ruff format --check .` and `pytest`.
 7. Money is integer cents everywhere. Rates are `decimal.Decimal`. Round half up to the cent: `(Decimal(x)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)` on cent values.
 
@@ -34,8 +34,14 @@ Matches the scaffold on branch `scaffold/fastapi`.
 | dev: pytest | 9.2.0 |
 | dev: httpx | 0.28.1 |
 | dev: ruff | 0.17.5 |
+| pyyaml | 6.0.3 |
+| reportlab | 5.1.0 |
+| sqlalchemy | 2.1.9 |
+| alembic | 1.20.1 |
+| dev: pypdf | 7.1.0 |
+| extra `postgres`: psycopg[binary] | 3.3.9 |
 
-New dependencies are pinned to an exact version in `pyproject.toml` by the workstream that needs them. Current PyPI versions checked Nov 17, 2026: reportlab 5.1.0 (PDF), sqlalchemy 2.1.9, psycopg 3.3.9 and alembic 1.20.1 (persistence). Use these unless `pip check` reports a conflict.
+New dependencies are pinned to an exact version in `pyproject.toml` by the workstream that needs them.
 
 Setup:
 
@@ -49,6 +55,8 @@ uvicorn stone_estimator.main:app --reload
 ## 3. Architecture
 
 ```text
+POST /v1/estimate/check -> price + review only (no save): line items, deposit schedule,
+                           tax treatment + CPA note, card option, warnings   [implemented]
 POST /v1/intake  ->  pipeline/intake.py   parse_intake()       -> draft QuoteRequest (user confirms)
 POST /v1/quotes  ->  pipeline/materials.py resolve_material()  -> Corian rule
                      pipeline/pricing.py   price_quote()       -> Quote (line items, tax, schedule)
@@ -64,10 +72,13 @@ GET  /v1/quotes/{id}/pdf -> pipeline/render.py render_quote_pdf(quote, brand: Br
 | Material rules | `src/stone_estimator/pipeline/materials.py` | Done, tested |
 | Deposit terms | `src/stone_estimator/pipeline/terms.py` | Done, tested |
 | Intake | `src/stone_estimator/pipeline/intake.py` | Stub |
-| Pricing | `src/stone_estimator/pipeline/pricing.py` | Stub |
-| Review | `src/stone_estimator/pipeline/review.py` | Stub |
-| Render | `src/stone_estimator/pipeline/render.py` | Stub |
-| App and config | `src/stone_estimator/main.py`, `config.py` | Health check only |
+| Price book | `src/stone_estimator/pipeline/pricebook.py`, `data/tenants/<id>/pricebook.yaml` | Done, tested |
+| Pricing | `src/stone_estimator/pipeline/pricing.py` | Prototype done; 8 past quotes reproduced to the cent |
+| Tax | `src/stone_estimator/pipeline/tax.py`, `data/tax/rates.yaml` | Prototype done; **CPA must confirm before it ships** |
+| Review | `src/stone_estimator/pipeline/review.py` | Basic flags |
+| Render | `src/stone_estimator/pipeline/render.py` (ReportLab) | Prototype done |
+| Persistence | `src/stone_estimator/db/`, `migrations/` | Prototype done (SQLite dev, Postgres-ready) |
+| App and config | `src/stone_estimator/main.py`, `api/estimate.py`, `config.py` | `GET /health`, `POST /v1/estimate/check` |
 
 Branding: applied only inside `render_quote_pdf` from the tenant's `BrandProfile`. Nothing else reads branding. The default layout is neutral (no logo, neutral colors from `BrandProfile` defaults).
 
@@ -78,26 +89,31 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 ### 4.1 Deposit and payment schedule (implemented in `pipeline/terms.py`)
 
 - Default template: 50/50 (`Deposit` 50%, `Balance due after installation` 50%).
-- Lump sum (100% on completion of installation) for small jobs; 60/40 (`Deposit to schedule fabrication` 60%, balance 40%) for larger jobs.
-- `select_terms(total_cents, small_job_max_cents, large_job_min_cents)`: thresholds come from tenant config and are **TBD** (no built-in values). When a threshold is `None`, that rule is off and 50/50 applies.
+- Lump sum (100% on completion of installation) for jobs of **10 sq ft or less** (`terms.small_job_max_sq_ft: 10` in the tenant price book). 60/40 (`Deposit to schedule fabrication` 60%, balance 40%) for large jobs; the large-job threshold is **TBD** (`large_job_min_sq_ft` / `large_job_min_cents`, both `null`).
+- `select_terms_for_job(sq_ft, total_cents, ...)` picks the template; `select_terms(total_cents, ...)` remains for dollar thresholds. When a threshold is `None`, that rule is off and 50/50 applies. A job can force a template with `terms_override`.
 - `payment_schedule(total_cents, template)`: each installment except the last is `total * pct / 100` rounded half up; the last (balance) absorbs the remainder so the schedule sums exactly to the total.
-- A tenant or job may force a template explicitly (`terms_override`); add that as an optional field when the pricing workstream needs it.
+- ORC 4722: Ohio residential contracts over $25,000 may take at most a 10% deposit (or up to 75% of special-order items). The engine raises `deposit_cap_orc_4722` (high) when a schedule exceeds it.
 
 ### 4.2 Payment method and card fee
 
 - Cash or Zelle is preferred and is quoted at the base total. No cash discount.
 - A card fee applies only when the customer pays through a Stripe payment link with a credit or debit card.
-- Rate: tenant setting `card_fee_rate: Decimal | None`. If `None`, the quote shows no card line. If set, the quote shows "Card payment via payment link: +{rate}%" and `card_total_cents = total_cents + round_half_up(total_cents * rate)`. Never hardcode a rate. Card fee is not taxed and is not part of `total_cents`.
+- Rate: tenant setting `payment.card_fee_bps` (basis points), **TBD** (`null`). If `null`, the quote shows no card line. If set, `card_total_cents = total_cents + round_half_up(total_cents * bps / 10000)`. Never hardcode a rate. Card fee is not taxed and is not part of `total_cents`. Visa caps credit-card surcharges at 3% and debit cards can't be surcharged: rates above 300 bps raise `card_fee_above_visa_cap`.
 - Before enabling a fee for a tenant, the tenant owner confirms card-surcharge rules apply to them (README note, not code).
 
-### 4.3 Sales tax
+### 4.3 Sales tax (implemented in `pipeline/tax.py`)
 
-- Ohio sales tax applies. Implement tax as configuration: tenant setting `tax_rates: dict[str, Decimal]` keyed by two-letter state (later: by jurisdiction code), plus `default_state: str`.
-- State used = `QuoteRequest.project_state` or the tenant's `default_state`.
-- If the tenant's config has a rate for that state: add a `tax` line = round_half_up(subtotal_cents * rate) on the full subtotal.
-- If the state is `OH` and no rate is configured: raise `TaxConfigError` (fail closed; never quote Ohio jobs with zero tax by accident).
-- Other states with no configured rate: no tax line, plus a `medium` review flag `tax_not_configured`.
-- No percentage appears in code or committed config. Tests use obviously fake rates (for example `Decimal("0.0500")`) labeled as test values.
+> **CPA must confirm before tax logic ships. Not tax or legal advice.** `tax.CPA_CONFIRMED` stays `False` until a CPA signs off; until then every quote carries `cpa_review_pending` and the check endpoint returns `CPA_NOTE`.
+
+- Treatment comes first, then the rate. `decide_treatment(request, state)`:
+  - Ohio, `sale_type=installed` (design + raw materials + fabrication + installation as one service): **construction contract** (ORC 5739.01(B)(5), OAC 5703-9-14). Contractor pays tax on materials; **no tax line**. Commercial jobs add `possible_business_fixture` (medium).
+  - Ohio, installed with `business_fixture=true`: **business fixture**, taxable.
+  - Ohio, `material_only` / `fabrication_only` to a homeowner: **retail sale**, taxable.
+  - Ohio, material- or fabrication-only to a contractor or business: **needs review** (exemption certificates; dual-role election under OAC 5703-9-14(F)); no tax line, `tax_needs_review` (high).
+  - Any other state: **needs review**, no tax line, `tax_state_not_researched` (medium).
+  - `tax_treatment_override` forces a treatment and raises `tax_treatment_override` (high).
+- Taxable sales use `data/tax/rates.yaml` (basis points, combined state + county). Ohio needs `project_county`; a missing or unknown county raises `TaxConfigError` (fail closed).
+- ORC 1345.22: Ohio residential quotes add a `three_day_cancel_notice` reminder.
 
 ### 4.4 Materials
 
@@ -105,30 +121,37 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 - Corian rule: `resolve_material()` runs before pricing. Pricing uses the resolved category and name; the PDF shows the note "Offered as an equal to the specified Corian." when substituted.
 - Sealing line only for natural stone (granite, quartzite, marble). Never for quartz. Chevron: no sealing until its category is defined (review flag `chevron_category_unknown`, severity `medium`).
 
-### 4.5 Pricing (to implement)
+### 4.5 Pricing (implemented in `pipeline/pricing.py`)
 
-- Inputs: confirmed `QuoteRequest` + tenant `PriceBook` (material bands, slab prices, add-ons, labor rates, pricing config). Pure function, no I/O.
+- Inputs: confirmed `QuoteRequest` + tenant `PriceBook` + `TaxTable`. `price_quote(request, book, tax_table)`; pure, no I/O.
+- Price list: the list in effect on `quote_date` (dated lists let past quotes reproduce with the add-on prices of their day).
 - Sq ft: each `Piece` = ceil(length_in * depth_in / 144) whole sq ft; `sq_ft_override` replaces the sum when set.
-- Range mode: rate per sq ft chosen within the tenant's band for the material. Cost-plus mode: tenant pricing config (markup, per-sq-ft fabrication and install, minimum profit). All values from the price book; missing value -> `PricingConfigError`.
-- Add-ons from the price book by code; unknown code -> `PricingConfigError`.
-- Order: material/labor lines -> add-ons -> tenant/job overrides (section 4.6) -> subtotal -> tax -> total -> payment schedule -> card total.
+- Rate mode: `rate_cents_per_sq_ft` chosen by the estimator; outside the material band -> `rate_outside_band`; no band on file -> `price_band_missing`.
+- Cost-plus mode: slab cost (with supplier tax) + markup + per-sq-ft labor + minimum-profit floor, all from `cost_plus` in the price book. The build-up goes to `Quote.internal_breakdown` (never rendered); the customer sees one countertop line.
+- Material with no price-book entry (e.g. Chevron today) or unknown add-on -> `PricingConfigError`.
+- Order: material/labor -> add-ons and custom items -> tenant overrides (section 4.6) -> subtotal -> tax -> total -> payment schedule -> card option.
+- Regression: `tests/test_golden_quotes.py` recomputes past quotes to the cent (tolerance 0); a quote that can't be reproduced is `xfail` with the reason.
 
 ### 4.6 Client-specific overrides (not core)
 
-- Free sink promotion (kitchen of at least 50 sq ft, 18-gauge sink only) belongs to the Urban Stone tenant. Model it as a tenant override record (for example `{"code": "free_sink", "kind": "free_item", "addon": "<tenant sink code>", "conditions": {"min_kitchen_sq_ft": 50, "gauge": 18}}`) in that tenant's data, applied by a generic override step. Nothing sink-specific in core code or tests.
-- The Corian exception for one customer: use `material_override = True` on that job.
+- Free sink promotion (kitchen of at least 50 sq ft, 18-gauge sink only) is a client-specific override for the first tenant, not core. It is a `free_item` override in `data/tenants/t001/pricebook.yaml`, applied by the generic override step. Nothing sink-specific in core code.
+- Corian: a Corian spec is quoted as Carrara-look quartz by default. The Nov 12 Corian bid (via Hallmark) was a one-customer exception: use `material_override = True` on that job only.
 - Generic per-tenant promotions are a 2027 feature; for launch, the override step only needs `free_item` and `amount_off`.
 
 ## 5. Open items (do not invent values)
 
 | Item | What to do now |
 |---|---|
-| Pricing data | Not in the repo. Seed the first tenant's price book from Stone Bot's references: `/workspace/urbanstone/pricing/urban-stone-contractor-price-list.pdf`, `/workspace/urbanstone/pricing/final/Urban-Stone-Contractor-Price-List-2026.pdf`, `/workspace/urbanstone/quotes/template/README.md`. These are on the bot workspace, not in the repo. Import as tenant data outside git (or a private seed loaded at runtime); never as product defaults. Edward confirms the imported numbers. |
-| Chevron | Category, brand or product line, and price band unknown. Keep `MaterialCategory.CHEVRON`; pricing a Chevron job without a price-book entry raises `PricingConfigError`. |
-| Small/large job threshold | Tenant config, default `None` (50/50 for all jobs) until set. |
-| Card fee rate | Tenant config, default `None` (no card line). |
-| Tax rate config | Tenant config. Ohio jobs fail closed until a rate is configured. |
-| Tear-out, edge upgrades, backsplash prices | Price-book entries; missing -> `PricingConfigError`. |
+| Pricing data | Imported Nov 17, 2026 into `data/tenants/t001/pricebook.yaml` from Stone Bot's price lists (`/workspace/urbanstone/pricing/final/Urban-Stone-Contractor-Price-List-2026.pdf`, `/workspace/urbanstone/pricing/urban-stone-contractor-price-list.pdf`, `/workspace/urbanstone/quotes/template/README.md`, `quote-log.md`). `confirmed_by_owner: false` until Edward confirms. |
+| Chevron | Category and price unknown. No price-book entry, so pricing a Chevron job raises `PricingConfigError`. |
+| Marble band | No band on the price list; marble prices but flags `price_band_missing`. |
+| Large-job threshold (60/40) | `null` (TBD). Small jobs (10 sq ft or less) are settled. |
+| Card fee rate | `null` (TBD). Max 3%, credit cards only. |
+| CPA review | Tax treatment, dual-role election, and the past quote that showed a tax line. Then set `CPA_CONFIRMED = True` with the review date here. |
+| Ohio county rates | `data/tax/rates.yaml` has five counties (Q4 2026). Decide coverage and a quarterly update owner. |
+| Tear-out, edge upgrades, backsplash prices | Not on any list; add price-book entries when known. |
+| Branding kit | Not located. Slots in `data/branding/kit-placeholder.yaml`; keep it separate from tenant branding. |
+| Postgres RLS | Add row-level security on `tenant_id` when moving to Postgres/Supabase (second layer behind the repository). |
 | Hosting | Build a container image (`Dockerfile`, `uvicorn` on port 8000). Host choice is Edward's. |
 
 ## 6. Parallel workstreams
@@ -147,11 +170,11 @@ Until WS4 lands, other workstreams build `TenantConfig` and `PriceBook` instance
 
 ## 7. Tests
 
-Already in the scaffold and passing:
+Already passing (prototype, Nov 17, 2026): `test_pricing.py`, `test_golden_quotes.py` (8 past quotes to the cent, 3 xfail with reasons), `test_tax.py`, `test_render.py`, `test_db.py` (tenant isolation, Alembic upgrade/downgrade), `test_api.py` (check endpoint), `test_brand_free_core.py`, plus:
 
 - `tests/test_terms.py`: 50/50 even split; odd-cent total (1001 -> 501 + 500); lump sum; 60/40 (1,000,000 -> 600,000 + 400,000; 12,345 -> 7,407 + 4,938; 1 -> 1 + 0); every template sums exactly to the total for a range of totals; negative total rejected; template percents must total 100; `select_terms` default and both thresholds (inclusive boundaries).
 - `tests/test_materials.py`: Corian spec -> Carrara-look quartz with a note; case-insensitive match; override keeps the specified material; non-Corian unchanged; `chevron` is a valid category.
-- `tests/test_health.py`, `tests/test_pipeline_stubs.py`.
+- `tests/test_health.py`, `tests/test_pipeline_contracts.py`.
 
 Required before Dec 1 (each owning workstream):
 
