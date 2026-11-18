@@ -5,10 +5,12 @@ different tenant. On Postgres, row-level security is the second layer: the sessi
 already be bound to this tenant (see bind_tenant / get_db).
 """
 
+from datetime import UTC, datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from stone_estimator.db.models import CustomerRow, QuoteRow, Tenant
+from stone_estimator.db.models import ApiKeyRow, CustomerRow, QuoteRow, Tenant
 from stone_estimator.pipeline.models import Customer, Quote
 
 
@@ -77,6 +79,7 @@ class TenantRepository:
             quote_number=quote.quote_number,
             status="approved" if quote.approved else "draft",
             total_cents=quote.total_cents,
+            price_list_id=quote.price_list_id,
             snapshot=quote.model_dump(mode="json"),
         )
         self.session.add(row)
@@ -97,3 +100,31 @@ class TenantRepository:
                 select(QuoteRow).where(QuoteRow.tenant_id == self.tenant_id).order_by(QuoteRow.id)
             )
         )
+
+    def get_api_key(self, key_id: int) -> ApiKeyRow:
+        row = self.session.scalar(
+            select(ApiKeyRow).where(ApiKeyRow.tenant_id == self.tenant_id, ApiKeyRow.id == key_id)
+        )
+        if row is None:
+            raise NotFound(f"api key {key_id}")
+        return row
+
+    def mark_approved(self, quote_id: int, api_key_id: int) -> QuoteRow:
+        """Record approval on the row and on the frozen snapshot.
+
+        The priced snapshot is not recomputed. A second approval leaves the
+        original approver and timestamp in place.
+        """
+        row = self.get_quote(quote_id)
+        key = self.get_api_key(api_key_id)
+        if key.revoked_at is not None:
+            raise PermissionError("api key is revoked")
+        if row.status == "approved":
+            return row
+        quote = Quote.model_validate(row.snapshot).model_copy(update={"approved": True})
+        row.status = "approved"
+        row.approved_at = datetime.now(UTC)
+        row.approved_by_key_id = key.id
+        row.snapshot = quote.model_dump(mode="json")
+        self.session.flush()
+        return row

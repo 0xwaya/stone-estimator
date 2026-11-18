@@ -1,7 +1,8 @@
 """POST /v1/estimate/check: validate and price an estimate request without saving it.
 
-Auth is not wired yet (API keys per tenant are the platform workstream); until then the
-tenant comes from the request body and must have a price book in the data directory.
+This route does not open a database session and does not require an API key.
+The tenant comes from the request body and must have a price book on disk.
+Saving the result is ``POST /v1/quotes``, which requires ``X-API-Key``.
 """
 
 from typing import Annotated

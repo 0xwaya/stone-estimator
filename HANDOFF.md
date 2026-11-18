@@ -56,14 +56,19 @@ uvicorn stone_estimator.main:app --reload
 
 ```text
 POST /v1/estimate/check -> price + review only (no save): line items, deposit schedule,
-                           tax treatment + CPA note, card option, warnings   [implemented]
+                           tax treatment + CPA note, card option, warnings
+                           [implemented; no session, no API key]
 POST /v1/intake  ->  pipeline/intake.py   parse_intake()       -> draft QuoteRequest (user confirms)
-POST /v1/quotes  ->  pipeline/materials.py resolve_material()  -> Corian rule
+POST /v1/quotes  ->  X-API-Key; same body as /v1/estimate/check; prices and saves a draft
+                     pipeline/materials.py resolve_material()  -> Corian rule
                      pipeline/pricing.py   price_quote()       -> Quote (line items, tax, schedule)
                      pipeline/terms.py     select_terms(), payment_schedule()
                      pipeline/review.py    review_quote()      -> ReviewFlag list
-POST /v1/quotes/{id}/approve               human approval (required)
-GET  /v1/quotes/{id}/pdf -> pipeline/render.py render_quote_pdf(quote, brand: BrandProfile) -> bytes
+                     snapshot stores the price-list id and the confirmed inputs  [implemented]
+GET  /v1/quotes and GET /v1/quotes/{id}    tenant-scoped reads of that snapshot   [implemented]
+POST /v1/quotes/{id}/approve               human approval (required); high-severity flags block it
+GET  /v1/quotes/{id}/pdf -> pipeline/render.py render_quote_pdf(quote, brand) -> bytes
+                           approved quotes only; ?draft=true watermarks a draft  [implemented]
 ```
 
 | Stage | Module (real scaffold path) | Status |
@@ -78,7 +83,7 @@ GET  /v1/quotes/{id}/pdf -> pipeline/render.py render_quote_pdf(quote, brand: Br
 | Review | `src/stone_estimator/pipeline/review.py` | Basic flags |
 | Render | `src/stone_estimator/pipeline/render.py` (ReportLab) | Prototype done |
 | Persistence | `src/stone_estimator/db/`, `migrations/` | Prototype done. SQLite for dev and unit tests; Postgres row-level security on tenant-scoped tables |
-| App and config | `src/stone_estimator/main.py`, `api/estimate.py`, `config.py` | `GET /health`, `POST /v1/estimate/check` |
+| App and config | `src/stone_estimator/main.py`, `api/estimate.py`, `api/quotes.py`, `keys.py`, `config.py` | `GET /health` (public). `POST /v1/estimate/check` (no session). Quote routes require `X-API-Key` |
 
 ### Database
 
@@ -90,6 +95,8 @@ Tenant isolation has two layers:
 2. Postgres row-level security on every tenant-scoped table (`customers`, `quotes`). Policies are `tenant_id = current_setting('app.tenant_id', true)`, with `ENABLE` and `FORCE ROW LEVEL SECURITY`, granted to the non-owner login role `stone_estimator_app` (`NOSUPERUSER`, `NOBYPASSRLS`). The `tenants` registry has no `tenant_id` column. Its policy matches `id` to the same setting, and the app role has `SELECT` only.
 
 The running app must not connect as a superuser or as the table owner. `get_db` (header `X-Tenant-Id`) and `open_tenant_session()` bind the session before it queries. Each transaction runs `SELECT set_config('app.tenant_id', :tenant_id, true)`, which is `SET LOCAL`: the setting ends with the transaction, so a pooled connection cannot carry a tenant into the next request. With the setting unset, policies match nothing and writes fail. A Postgres session that was not bound raises before it queries. `GET /health` and `POST /v1/estimate/check` do not open a session.
+
+API keys live in `api_keys`, which is tenant-scoped and has the same forced row-level security policy. A key is `sek.<tenant_id>.<secret>`. The tenant id is in the key so the request can bind `app.tenant_id` before the lookup. The table stores `sha256` of the full key (the secret is 256 bits of randomness, so a password hash is not used) plus a short prefix for operators. The plaintext is printed once, on stdout, by `python -m stone_estimator.keys create --tenant <id> --name <label>`, and only after the insert commits. `revoke --tenant <id> --key-id <id>` sets `revoked_at`. Quote routes depend on `require_api_key` (`X-API-Key`). A missing, malformed, unknown, or revoked key is `401`, and the handler does not say which. Another tenant's quote is `404`. `/health` stays public.
 
 Set the app role password outside the repo, as the table owner, with `ALTER ROLE`. Do not store that password in the repository. `STONE_ESTIMATOR_APP_DB_ROLE` overrides the role name (default `stone_estimator_app`); use the same value for `alembic upgrade` and the running app. `docker-compose.yml` starts Postgres on `127.0.0.1` with trust authentication for local runs. Do not publish that port beyond the machine. CI uses the same trust authentication for its Postgres service and publishes the port only on `127.0.0.1`, so the workflow stores no database password. Integration tests read `STONE_ESTIMATOR_TEST_DATABASE_URL` (a superuser URL), create a temporary database, and skip when that URL is unset or Postgres is unreachable. They prove a raw SQL session, not the repository, cannot read, write, or link another tenant's rows.
 
@@ -176,7 +183,7 @@ Each workstream owns its paths, works on its branch, and codes against the contr
 | WS1 | Intake API | `feat/intake` | `pipeline/intake.py`, `src/stone_estimator/api/intake.py`, `src/stone_estimator/privacy.py`, `tests/test_intake*.py`, `tests/test_privacy.py` | `parse_intake(tenant_id, raw) -> QuoteRequest`; `POST /v1/intake`; `IntakeError` |
 | WS2 | Pricing and review | `feat/pricing` | `pipeline/pricing.py`, `pipeline/review.py`, `pipeline/pricebook.py`, `pipeline/overrides.py`, `tests/test_pricing*.py`, `tests/test_review.py`, `tests/test_tax.py` | `PriceBook` model; `price_quote(request, pricebook, tenant) -> Quote`; `review_quote(quote, pricebook) -> list[ReviewFlag]`; `PricingConfigError`, `TaxConfigError` |
 | WS3 | PDF render | `feat/render` | `pipeline/render.py`, `src/stone_estimator/templates/`, `tests/test_render.py` | `render_quote_pdf(quote, brand) -> bytes`; refuses unapproved quotes (`RenderError`) |
-| WS4 | Platform: tenants, persistence, auth, API wiring | `feat/platform` | `config.py`, `main.py`, `src/stone_estimator/tenants.py`, `src/stone_estimator/db/`, `src/stone_estimator/api/quotes.py`, `Dockerfile`, `tests/test_api*.py` | `TenantConfig` (brand, terms thresholds, card_fee_rate, tax_rates, default_state, overrides); API-key auth per tenant (`X-API-Key`); quote storage with frozen snapshot; `POST /v1/quotes`, `POST /v1/quotes/{id}/approve`, `GET /v1/quotes/{id}/pdf` |
+| WS4 | Platform: tenants, persistence, auth, API wiring | `feat/platform` | `config.py`, `main.py`, `src/stone_estimator/tenants.py`, `src/stone_estimator/db/`, `src/stone_estimator/api/quotes.py`, `src/stone_estimator/keys.py`, `Dockerfile`, `tests/test_api*.py` | `TenantConfig` (brand, terms thresholds, card_fee_rate, tax_rates, default_state, overrides); API-key auth per tenant (`X-API-Key`); quote storage with frozen snapshot; `POST /v1/quotes`, `GET /v1/quotes`, `GET /v1/quotes/{id}`, `POST /v1/quotes/{id}/approve`, `GET /v1/quotes/{id}/pdf`. Quote save/approve/PDF and API keys are on `feat/quote-lifecycle`. Dockerfile is still open |
 | WS5 | Tests and CI | `feat/ci` | `.github/workflows/ci.yml`, `tests/conftest.py`, `tests/fixtures/`, `tests/test_golden.py` | Shared fixtures (fake tenant, fake price book with test values), golden-quote harness that reads a private fixture path from an env var and skips when absent |
 
 Until WS4 lands, other workstreams build `TenantConfig` and `PriceBook` instances directly in tests.

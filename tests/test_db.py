@@ -95,7 +95,16 @@ def test_alembic_upgrade_matches_models(tmp_path: Path) -> None:
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.set_main_option("sqlalchemy.url", url)
     command.upgrade(cfg, "head")
-    tables = set(inspect(make_engine(url)).get_table_names())
-    assert {"tenants", "customers", "quotes"} <= tables
+    upgraded = make_engine(url)
+    tables = set(inspect(upgraded).get_table_names())
+    assert {"tenants", "customers", "quotes", "api_keys"} <= tables
+    quote_cols = {col["name"] for col in inspect(upgraded).get_columns("quotes")}
+    assert {"price_list_id", "approved_at", "approved_by_key_id"} <= quote_cols
+    key_cols = {col["name"] for col in inspect(upgraded).get_columns("api_keys")}
+    assert {"tenant_id", "key_hash", "key_prefix", "revoked_at"} <= key_cols
+    command.downgrade(cfg, "9f2c6b1e4a70")
+    midway = set(inspect(make_engine(url)).get_table_names())
+    assert "api_keys" not in midway
+    assert {"tenants", "customers", "quotes"} <= midway
     command.downgrade(cfg, "base")
     assert set(inspect(make_engine(url)).get_table_names()) <= {"alembic_version"}

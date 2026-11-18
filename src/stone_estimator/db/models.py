@@ -69,8 +69,35 @@ class QuoteRow(Base):
     quote_number: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="draft")
     total_cents: Mapped[int] = mapped_column(Integer)
+    price_list_id: Mapped[str | None] = mapped_column(String(64))
     snapshot: Mapped[dict] = mapped_column(JSON, doc="Frozen priced Quote; never recomputed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_key_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class ApiKeyRow(Base):
+    """A tenant API key. Only the sha256 of the full key is stored.
+
+    The plaintext key is shown once, by the management CLI. ``key_prefix`` is the
+    first characters of the secret, so an operator can tell keys apart.
+    """
+
+    __tablename__ = "api_keys"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_api_keys_tenant_id_id"),
+        UniqueConstraint("key_hash", name="uq_api_keys_key_hash"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    key_hash: Mapped[str] = mapped_column(String(64))
+    key_prefix: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 def tenant_scoped_table_names() -> tuple[str, ...]:

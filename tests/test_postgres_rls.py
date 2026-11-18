@@ -205,7 +205,7 @@ def seed(pg: Postgres) -> Iterator[Seed]:
         )
     yield Seed(customer_ids=ids)
     with pg.admin.begin() as conn:
-        conn.execute(text("TRUNCATE quotes, customers, tenants RESTART IDENTITY CASCADE"))
+        conn.execute(text("TRUNCATE api_keys, quotes, customers, tenants RESTART IDENTITY CASCADE"))
 
 
 def test_policies_forced_for_non_owner_app_role(pg: Postgres) -> None:
@@ -218,7 +218,7 @@ def test_policies_forced_for_non_owner_app_role(pg: Postgres) -> None:
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 WHERE n.nspname = 'public' AND c.relkind = 'r'
-                  AND c.relname IN ('customers', 'quotes', 'tenants')
+                  AND c.relname IN ('api_keys', 'customers', 'quotes', 'tenants')
                 """
             )
         ).all()
@@ -232,7 +232,7 @@ def test_policies_forced_for_non_owner_app_role(pg: Postgres) -> None:
             ),
             {"role": pg.role},
         ).one()
-    assert len(flags) == 3
+    assert len(flags) == 4
     for row in flags:
         assert row.relrowsecurity is True
         assert row.relforcerowsecurity is True
@@ -266,6 +266,40 @@ def _bound(engine: Engine, tenant_id: str):
         {"tenant_id": tenant_id},
     )
     return conn
+
+
+def test_api_keys_follow_tenant_rls(pg: Postgres, seed: Seed) -> None:
+    del seed
+    with pg.admin.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO api_keys (
+                    tenant_id, name, key_hash, key_prefix, created_at
+                ) VALUES
+                    ('tenant-a', 'a', 'hash-a', 'pref-a', CURRENT_TIMESTAMP),
+                    ('tenant-b', 'b', 'hash-b', 'pref-b', CURRENT_TIMESTAMP)
+                """
+            )
+        )
+    with _bound(pg.app, "tenant-a") as conn:
+        rows = conn.execute(text("SELECT tenant_id, name FROM api_keys ORDER BY name")).all()
+        assert rows == [("tenant-a", "a")]
+        with pytest.raises(DBAPIError, match="row-level security"):
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO api_keys (
+                        tenant_id, name, key_hash, key_prefix, created_at
+                    ) VALUES (
+                        'tenant-b', 'smuggled', 'hash-x', 'pref-x', CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+            )
+    with pg.admin.connect() as conn:
+        names = conn.execute(text("SELECT tenant_id, name FROM api_keys ORDER BY tenant_id")).all()
+    assert names == [("tenant-a", "a"), ("tenant-b", "b")]
 
 
 def test_raw_sql_cannot_write_another_tenant(pg: Postgres, seed: Seed) -> None:
@@ -401,7 +435,7 @@ def test_consecutive_sessions_do_not_leak_tenants(pg: Postgres, seed: Seed) -> N
 def test_force_rls_applies_to_non_superuser_owner(pg: Postgres, seed: Seed) -> None:
     del seed
     owner = require_ident(f"{pg.role}_owner")
-    tables = ("customers", "quotes", "tenants")
+    tables = ("api_keys", "customers", "quotes", "tenants")
     previous: dict[str, str] = {}
     with pg.admin.begin() as conn:
         conn.execute(
@@ -502,15 +536,16 @@ def test_alembic_downgrade_removes_policies_and_upgrade_restores_them(pg: Postgr
             ).scalars()
             return set(rows)
 
-    assert policies(pg.admin) == {"customers", "quotes", "tenants"}
+    assert policies(pg.admin) == {"api_keys", "customers", "quotes", "tenants"}
     command.downgrade(pg.alembic, "3e3bb823c292")
     try:
         assert policies(pg.admin) == set()
         tables = set(inspect(pg.admin).get_table_names())
         assert {"tenants", "customers", "quotes"} <= tables
+        assert "api_keys" not in tables
         command.downgrade(pg.alembic, "base")
         assert set(inspect(pg.admin).get_table_names()) <= {"alembic_version"}
     finally:
         command.upgrade(pg.alembic, "head")
-    assert policies(pg.admin) == {"customers", "quotes", "tenants"}
+    assert policies(pg.admin) == {"api_keys", "customers", "quotes", "tenants"}
     assert set(tenant_scoped_table_names()) <= policies(pg.admin)
