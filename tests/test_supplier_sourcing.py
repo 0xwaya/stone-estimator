@@ -55,11 +55,6 @@ def test_mont_parser_reads_groups_and_printed_panel_unit() -> None:
         i for i in catalog.items if i.color_name == "EXAMPLE BLACK" and i.thickness == "3cm"
     )
     assert black_3.last_column_cents == 1250
-    panel = next(i for i in catalog.items if i.product_type == "Porcelain Panels")
-    assert panel.unit is PriceUnit.PER_SQ_FT
-    assert panel.unit_as_printed == "Panel Price per Sq.ft."
-    assert panel.price_cents == 1200
-    assert panel.crate_price_cents == 750
     quartz = next(i for i in catalog.items if i.category == "quartz")
     assert quartz.slab_size == "126X63"
     assert quartz.series == "Basic Series"
@@ -85,6 +80,17 @@ def test_daltile_parser_groups_please_call_and_dedupe() -> None:
     assert sorted(i.thickness for i in greys) == ["2cm", "3cm"]
     assert any("repeated rows" in w for w in catalog.parse_warnings)
     assert all(i.unit is PriceUnit.UNSPECIFIED for i in catalog.items)
+    gold_2 = next(
+        i for i in catalog.items if i.color_name == "Example Gold" and i.thickness == "2cm"
+    )
+    gold_3 = next(
+        i for i in catalog.items if i.color_name == "Example Gold" and i.thickness == "3cm"
+    )
+    assert gold_2.price_cents == 2200
+    assert gold_3.price_cents == 3000
+    assert any("kept the highest" in w for w in catalog.parse_warnings)
+    assert "duplicate_kept_highest_price" in gold_3.parse_flags
+    assert any("2400 cents" in n for n in gold_3.notes)
 
 
 def test_stone_mart_natural_units_unknown_category_and_footers() -> None:
@@ -600,3 +606,101 @@ def test_preliminary_approx_size_and_final_takeoff(
     assert prelim_same.payment_schedule == final_priced.payment_schedule
     assert prelim_same.card_fee_cents == final_priced.card_fee_cents
     assert prelim_priced.sq_ft == 35
+
+
+def test_mont_porcelain_line_is_excluded() -> None:
+    catalog = _parse("mont", "example-mont-pricelist.txt")
+    assert all(i.category != "porcelain" for i in catalog.items)
+    assert all(
+        "porc" not in (i.product_type or "").lower()
+        and "panel" not in (i.product_type or "").lower()
+        for i in catalog.items
+    )
+    assert not any(i.color_name == "EXAMPLE PANEL" for i in catalog.items)
+    assert catalog.excluded_count >= 1
+    assert catalog.excluded_notes
+    assert "porcelain" in catalog.excluded_notes[0].lower()
+    assert not any(
+        "unparsed porcelain" in w.lower() or w.strip() == "Crate" for w in catalog.parse_warnings
+    )
+    # Natural stone and engineered quartz are still imported.
+    assert any(i.category == "granite" for i in catalog.items)
+    assert any(i.category == "quartz" for i in catalog.items)
+
+
+def test_missing_size_stays_in_pool_unless_per_slab() -> None:
+    from stone_estimator.stone.catalog import NEEDS_SIZE_FLAG, item_needs_size_from_rep
+    from stone_estimator.stone.merge import merge_catalog_items
+
+    per_sq_ft = _item("No Size Quartz", 1800, slab_size=None)
+    unlabeled = finalize_item(
+        SupplierCatalogItem(
+            category="quartz",
+            color_name="No Size Natural",
+            thickness="3cm",
+            price_cents=2000,
+            unit=PriceUnit.UNSPECIFIED,
+        )
+    )
+    per_slab = finalize_item(
+        SupplierCatalogItem(
+            category="quartz",
+            color_name="Slab Only",
+            thickness="3cm",
+            price_cents=100_000,
+            unit=PriceUnit.PER_SLAB,
+            unit_as_printed="Price per slab",
+            unit_confidence=UnitConfidence.PRINTED,
+        )
+    )
+    assert per_sq_ft.slab_size is None
+    assert unlabeled.slab_size is None
+    assert not item_needs_size_from_rep(per_sq_ft)
+    assert not item_needs_size_from_rep(unlabeled)
+    assert item_needs_size_from_rep(per_slab)
+    assert NEEDS_SIZE_FLAG in per_slab.parse_flags
+    catalog = _catalog("Supplier A", "a.pdf", [per_sq_ft, unlabeled, per_slab])
+    pool = merge_catalog_items([catalog], "quartz", "3cm")
+    names = {i.color_name for i in pool.items}
+    assert "No Size Quartz" in names
+    assert "No Size Natural" in names
+    assert "Slab Only" not in names
+    assert pool.skipped_no_comparable == 1
+
+
+def test_needs_size_csv_and_estimate_flag(
+    example_book: PriceBook, tax_table: TaxTable, tmp_path: Path
+) -> None:
+    from stone_estimator.stone.needs_size import (
+        NEEDS_SIZE_MESSAGE,
+        cited_stone_needs_size,
+        write_needs_size_csv,
+    )
+
+    item = finalize_item(
+        SupplierCatalogItem(
+            category="quartz",
+            color_name="Example Slab Only",
+            color_no="SLAB1",
+            thickness="3cm",
+            price_cents=100_000,
+            unit=PriceUnit.PER_SLAB,
+            unit_as_printed="Price per slab",
+            unit_confidence=UnitConfidence.PRINTED,
+            page_number=4,
+        )
+    )
+    catalog = _catalog("Supplier A", "a.pdf", [item], effective=date(2026, 3, 16))
+    path = write_needs_size_csv(tmp_path, "example", [catalog])
+    text = path.read_text(encoding="utf-8")
+    assert "Example Slab Only" in text
+    assert "Supplier A" in text
+    assert "SLAB1" in text
+    assert "$" not in text
+    assert "100000" not in text
+    request = make_request(material_name="Example Slab Only", material_category="quartz")
+    assert cited_stone_needs_size(request, [catalog]) is True
+    other = make_request(material_name="Example White", material_category="quartz")
+    assert cited_stone_needs_size(other, [catalog]) is False
+    assert cited_stone_needs_size(request, [catalog]) is True
+    assert NEEDS_SIZE_MESSAGE == "needs_review: slab size unknown, confirm with sales rep"

@@ -29,6 +29,10 @@ from stone_estimator.pipeline.pricing import job_sq_ft, price_quote
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import CPA_NOTE, TaxConfigError, TaxTable, load_tax_table
 from stone_estimator.stone.merge import BALLPARK_DISCLAIMER, SourceListDate
+from stone_estimator.stone.needs_size import (
+    cited_stone_needs_size,
+    needs_size_review_flag,
+)
 
 router = APIRouter(prefix="/v1/estimate", tags=["estimate"])
 
@@ -268,6 +272,20 @@ def check_estimate(
         budget = None
     elif stage is EstimateStage.PRELIMINARY and budget is None:
         budget = _empty_budget_payload()
+
+    from stone_estimator.stone.catalog import load_active_catalogs
+
+    catalogs = load_active_catalogs(settings.data_dir, request.tenant_id)
+    option_names: list[str] = []
+    if budget is not None:
+        for option in budget.options:
+            if option.example_color:
+                option_names.append(option.example_color)
+            option_names.extend(alt.printed_name for alt in option.also_available_from)
+    if cited_stone_needs_size(request, catalogs, option_names=option_names):
+        flag = needs_size_review_flag()
+        if flag.code not in {f.code for f in warnings}:
+            warnings.append(flag)
 
     if quote is None:
         return CheckResponse(

@@ -96,3 +96,24 @@ def test_verify_reports_name_and_price_mismatches_without_costs() -> None:
     assert "$" not in report
     assert "99.99" not in report
     assert "9999" not in report
+
+
+def test_verify_missing_size_is_not_a_failure() -> None:
+    pages = read_source_pages(FIXTURE)
+    catalog = SupplierCatalog(
+        supplier="Example Supplier",
+        effective_date=date(2026, 1, 1),
+        source_file=FIXTURE.name,
+        items=[
+            _item("Example Gamma", 2200, size=None, page=2),
+        ],
+        excluded_count=2,
+        excluded_notes=["Excluded porcelain panels for tests"],
+    )
+    result = verify_catalog(catalog, pages, catalog_id="example-verify")
+    assert result.mismatch_count == 0
+    assert result.matched_count == 1
+    assert result.excluded_count == 2
+    report = format_report([result])
+    assert "excluded (intentional)" in report
+    assert "Example Gamma" not in report or "mismatch" not in report.split("Example Gamma")[0][-40:]

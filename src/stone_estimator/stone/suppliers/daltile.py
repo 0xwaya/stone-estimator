@@ -80,11 +80,29 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
         prior = seen.get(key)
         if prior is not None:
             duplicates += 1
-            if prior.price_cents != item.price_cents:
-                warnings.append(
-                    f"duplicate {item.color_no} {item.color_name} {item.finish} "
-                    f"{item.thickness} has a different price; kept the first"
-                )
+            prior_cents = prior.price_cents
+            new_cents = item.price_cents
+            if prior_cents == new_cents:
+                return
+            # Edward, Nov 18, 2026: keep the highest price (likely the most
+            # recent). The other printed price stays in an internal note.
+            keep_new = (new_cents or -1) > (prior_cents or -1)
+            kept = item if keep_new else prior
+            other = prior_cents if keep_new else new_cents
+            notes = list(kept.notes)
+            if other is not None:
+                notes.append(f"duplicate listing also had {other} cents; kept the higher price")
+            flags = list(kept.parse_flags)
+            if "duplicate_kept_highest_price" not in flags:
+                flags.append("duplicate_kept_highest_price")
+            kept = kept.model_copy(update={"notes": notes, "parse_flags": flags})
+            if prior in items:
+                items[items.index(prior)] = kept
+            seen[key] = kept
+            warnings.append(
+                f"duplicate {item.color_no} {item.color_name} {item.finish} "
+                f"{item.thickness} has a different price; kept the highest"
+            )
             return
         seen[key] = item
         items.append(item)

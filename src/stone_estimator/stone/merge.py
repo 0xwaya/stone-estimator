@@ -101,7 +101,12 @@ def _slice_items(
 
 
 def _base_cents_per_sq_ft(item: SupplierCatalogItem) -> int | None:
-    """Unadjusted per-sq-ft figure from the printed price or derived equivalent."""
+    """Unadjusted per-sq-ft figure from the printed price or derived equivalent.
+
+    A missing slab size is not a reason to drop a per-sq-ft (or unlabeled)
+    item. Only a per-slab price with no printed size or derived equivalent
+    is not comparable.
+    """
     if item.equivalent_cents_per_sq_ft is not None:
         return item.equivalent_cents_per_sq_ft
     if item.unit is PriceUnit.PER_SLAB:

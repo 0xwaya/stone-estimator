@@ -16,3 +16,5 @@ ONE Quartz Surfaces | PUREVANA Mineral Surfaces
   One Quartz    OQ01      Example Beige                    Polished   136" x 79"    0    $7.00    $9.00   $12.00
   One Quartz    OQ02      Example Grey                     Polished   136" x 79"    3            $16.00   $18.00
   One Quartz    OQ02      Example Grey                     Polished   136" x 79"    3            $16.00   $18.00
+  One Quartz    OQ03      Example Gold                     Polished   136" x 79"    2            $20.00   $24.00
+  One Quartz    OQ03      Example Gold                     Polished   136" x 79"    2            $22.00   $30.00

@@ -117,6 +117,9 @@ class SupplierCatalog(BaseModel):
     items: list[SupplierCatalogItem] = Field(default_factory=list)
     parse_warnings: list[str] = Field(default_factory=list)
     skipped_count: int = 0
+    # Rows recognized but intentionally left out of the catalog (e.g. Mont porcelain).
+    excluded_count: int = 0
+    excluded_notes: list[str] = Field(default_factory=list)
     # Basis-point adjustment applied at budget time, not stored into item prices.
     price_adjustment_bps: int = 0
     # e.g. "possibly_understated" when the printed list may lag current pricing.
@@ -206,6 +209,22 @@ def slab_area_from_size(slab_size: str | None) -> float | None:
     return float(area)
 
 
+NEEDS_SIZE_FLAG = "needs_size_from_rep"
+
+
+def item_needs_size_from_rep(item: SupplierCatalogItem) -> bool:
+    """True when a per-slab price has no printed size and cannot be converted.
+
+    A missing size on a per-sq-ft (or unlabeled, assumed per-sq-ft) item is
+    normal and is not flagged. The size is left null; it is never guessed.
+    """
+    if item.unit is not PriceUnit.PER_SLAB:
+        return False
+    if item.slab_size or item.slab_area_sq_ft or item.equivalent_cents_per_sq_ft:
+        return False
+    return True
+
+
 def finalize_item(item: SupplierCatalogItem) -> SupplierCatalogItem:
     """Fill match_key, unit_confidence, and derived area without renaming."""
     updates: dict[str, object] = {}
@@ -224,6 +243,13 @@ def finalize_item(item: SupplierCatalogItem) -> SupplierCatalogItem:
         updates["equivalent_derivation"] = (
             "per_slab_divided_by_printed_slab_area (inch sides / 144)"
         )
+    # Per-slab prices cannot be compared without a printed size. Do not guess
+    # a size; flag the item so it can be confirmed with a sales rep.
+    candidate = item.model_copy(update=updates) if updates else item
+    flags = list(candidate.parse_flags)
+    if item_needs_size_from_rep(candidate) and NEEDS_SIZE_FLAG not in flags:
+        flags.append(NEEDS_SIZE_FLAG)
+        updates["parse_flags"] = flags
     if not updates:
         return item
     return item.model_copy(update=updates)

@@ -22,6 +22,10 @@ from stone_estimator.stone.merge import (
     SourceListDate,
     merge_for_request,
 )
+from stone_estimator.stone.needs_size import (
+    cited_stone_needs_size,
+    needs_size_review_flag,
+)
 from stone_estimator.stone.tiers import (
     Tier,
     TierAssignment,
@@ -484,6 +488,21 @@ def price_budget_options(
                 "sourcing_price_adjusted",
             } and flag.code not in {f.code for f in shared_flags}:
                 shared_flags.append(flag)
+    option_names: list[str] = []
+    for option in options:
+        if option.example_color:
+            option_names.append(option.example_color)
+        option_names.extend(alt.printed_name for alt in option.also_available_from)
+    if cited_stone_needs_size(request, catalogs, option_names=option_names):
+        flag = needs_size_review_flag()
+        shared_flags.append(flag)
+        for option in options:
+            if flag.code not in {f.code for f in option.flags}:
+                option.flags.append(flag)
+                option.quote = option.quote.model_copy(
+                    update={"flags": list(option.quote.flags) + [flag]}
+                )
+
     return BudgetOptions(
         supplier="merged",
         effective_date=newest,

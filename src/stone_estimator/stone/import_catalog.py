@@ -14,6 +14,7 @@ import argparse
 from pathlib import Path
 
 from stone_estimator.stone.catalog import save_supplier_catalog
+from stone_estimator.stone.needs_size import write_needs_size_csv
 from stone_estimator.stone.suppliers import parse_source
 
 
@@ -75,10 +76,15 @@ def main(argv: list[str] | None = None) -> int:
         catalog = catalog.model_copy(update={"price_adjustment_bps": args.price_adjustment_bps})
     catalog_id = args.catalog_id or _default_catalog_id(args.adapter, args.list_kind, catalog)
     path = save_supplier_catalog(args.data_dir, args.tenant, catalog_id, catalog)
+    needs = write_needs_size_csv(args.data_dir, args.tenant)
+    extra = ""
+    if catalog.excluded_count:
+        extra = f", {catalog.excluded_count} excluded"
     print(
         f"wrote {path} ({len(catalog.items)} items, "
-        f"{catalog.skipped_count} skipped, {len(catalog.parse_warnings)} warnings)"
+        f"{catalog.skipped_count} skipped{extra}, {len(catalog.parse_warnings)} warnings)"
     )
+    print(f"wrote {needs}")
     return 0
 
 

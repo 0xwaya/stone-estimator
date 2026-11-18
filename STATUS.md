@@ -35,6 +35,10 @@ Two products on one shared engine, not two codebases. The shared core is tenants
 
 ## Done on Nov 17, 2026
 
+- Mont porcelain panels, slabs, and tile are excluded from the catalog and budget tiers (Edward, Nov 18, 2026).
+- Daltile duplicate codes with different prices keep the highest price (likely the most recent); the other price is stored in an internal note.
+- A missing slab size is left blank and is not guessed. Per-sq-ft items without a size stay in the tiers. Per-slab items without a size are flagged `needs_size_from_rep`, listed in `tenants/<id>/needs-size.csv` for the sales rep, and raise `needs_review: slab size unknown, confirm with sales rep` when that stone is cited on an estimate.
+
 - Docs aligned on Python + FastAPI; tax section with CPA flag; branding-kit placeholder.
 - First tenant's price book imported from Stone Bot's price lists (`data/tenants/t001/pricebook.yaml`, unconfirmed).
 - Ohio tax treatment and Q4 2026 county rates (`data/tax/rates.yaml`).

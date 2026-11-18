@@ -44,6 +44,8 @@ class ListVerification(BaseModel):
     mismatch_count: int = 0
     unparsed_count: int = 0
     skipped_count: int = 0
+    excluded_count: int = 0
+    excluded_notes: list[str] = Field(default_factory=list)
     match_rate: float = 0.0
     mismatches: list[FieldMismatch] = Field(default_factory=list)
     unparsed_names: list[str] = Field(default_factory=list)
@@ -175,6 +177,9 @@ def check_item_against_pages(
     if item.price_cents is not None:
         if not any(_contains(text, token) for token in price_tokens(item.price_cents)):
             missing.append("price")
+    # A missing slab size is not a verification failure; suppliers often
+    # omit sizes, especially on natural stone. Only a printed size that
+    # cannot be found on the page is reported.
     if item.slab_size:
         if not any(_contains(text, n) for n in _size_needles(item.slab_size)):
             missing.append("size")
@@ -223,6 +228,8 @@ def verify_catalog(
         mismatch_count=item_count if missing_source else len(mismatches),
         unparsed_count=len(unparsed_names),
         skipped_count=catalog.skipped_count,
+        excluded_count=catalog.excluded_count,
+        excluded_notes=list(catalog.excluded_notes),
         match_rate=round(rate, 4),
         mismatches=mismatches,
         unparsed_names=unparsed_names,
@@ -242,6 +249,8 @@ def format_report(results: list[ListVerification]) -> str:
         )
         if result.skipped_count:
             header += f", {result.skipped_count} skipped at parse"
+        if result.excluded_count:
+            header += f", {result.excluded_count} excluded (intentional)"
         if result.missing_source:
             header += " — source file not found"
         lines.append(header)

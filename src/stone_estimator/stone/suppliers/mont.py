@@ -11,6 +11,15 @@ from stone_estimator.stone.textio import dollars_to_cents, normalize_thickness
 SUPPLIER = "Mont Surfaces"
 EFFECTIVE_DATE = date(2025, 11, 1)  # Cover says "November 2025"; first of the month.
 
+# Edward, Nov 18, 2026: take Mont's porcelain tile line out. Porcelain
+# panels, porcelain slabs, and porcelain tile are excluded from the
+# catalog and never enter the merged pool or budget tiers.
+EXCLUDED_MATERIAL_SLUGS = frozenset({"porcelain"})
+PORCELAIN_EXCLUSION_NOTE = (
+    "Excluded Mont porcelain panels, porcelain slabs, and porcelain tile "
+    "from the stone catalog and budget tiers (Edward, Nov 18, 2026)."
+)
+
 _MATERIAL_ALIASES = {
     "GRANITE": "granite",
     "QUARTZITE": "quartzite",
@@ -155,6 +164,7 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
     items: list[SupplierCatalogItem] = []
     warnings: list[str] = []
     skipped = 0
+    excluded_count = 0
     category = "unknown"
     series: str | None = None
     section = "natural"  # natural, engineered, panels, slabs, precious
@@ -170,13 +180,9 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
             continue
         upper = stripped.upper()
         # Section titles sometimes sit on a line that is not a generic header.
-        if "PORCELAIN PANELS" in upper:
+        if "PORCELAIN PANELS" in upper or re.search(r"PORCELAIN SLABS", stripped, re.I):
             category = "porcelain"
-            section = "panels"
-            continue
-        if re.search(r"PORCELAIN SLABS", stripped, re.I):
-            category = "porcelain"
-            section = "slabs"
+            section = "excluded_porcelain"
             continue
         if "ENGINEERED QUARTZ" in upper and "$" not in stripped:
             category = "quartz"
@@ -204,8 +210,9 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
             category = detected
             if detected == "quartz":
                 section = "engineered"
-            elif detected == "porcelain":
-                section = "slabs" if "SLAB" in stripped.upper() else section
+            elif detected in EXCLUDED_MATERIAL_SLUGS:
+                section = "excluded_porcelain"
+                continue
             elif detected == "precious_stone":
                 section = "precious"
             elif detected == "engineered_surface":
@@ -214,41 +221,15 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
                 section = "natural"
             continue
 
-        # Notes under porcelain panels (crate facts, etc.) — skip numbered notes.
-        if re.match(r"^\d+\.\s", stripped) or stripped.startswith("*"):
-            skipped += 1
+        if section == "excluded_porcelain":
+            # Headers and blank lines in the porcelain section are not items.
+            if not _looks_header(stripped) and not stripped.startswith("MontSurfaces"):
+                excluded_count += 1
             continue
 
-        if section == "panels":
-            match = _PANEL_ROW.match(stripped)
-            if not match:
-                # Might be a wrapped header leftover.
-                skipped += 1
-                warnings.append(f"unparsed porcelain panel row: {stripped[:80]}")
-                continue
-            name_th, color = _thickness_and_name(match.group("name"))
-            panel_price = dollars_to_cents(match.group("p1"))
-            crate_price = dollars_to_cents(match.group("p2"))
-            flags = []
-            if panel_price is None:
-                flags.append("panel_price_unreadable")
-                # Keep the crate price as a secondary figure only.
-            items.append(
-                SupplierCatalogItem(
-                    category="porcelain",
-                    color_name=color,
-                    thickness=name_th,
-                    price_cents=panel_price,
-                    unit=PriceUnit.PER_SQ_FT,
-                    unit_as_printed="Panel Price per Sq.ft.",
-                    supplier_group=match.group("grp"),
-                    pattern_available=match.group("pattern"),
-                    crate_price_cents=crate_price,
-                    product_type="Porcelain Panels",
-                    parse_flags=flags,
-                    notes=["second price column header wraps as Price Per Sq. Ft. by the Crate"],
-                )
-            )
+        # Notes (crate facts, starred comments) — skip numbered notes.
+        if re.match(r"^\d+\.\s", stripped) or stripped.startswith("*"):
+            skipped += 1
             continue
 
         letter = _LETTER_ROW.match(line)
@@ -259,7 +240,7 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
         grp = (letter or numbered).group("grp")
         rest = (letter or numbered).group("rest").strip()
 
-        if section in {"engineered", "slabs"}:
+        if section == "engineered":
             money = re.search(r"\$[\d,.]+", rest)
             if not money:
                 skipped += 1
@@ -298,13 +279,13 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
         items.extend(_natural_item(grp, name, fields[0], fields[1], fields[2], category, []))
 
     unit_notes = (
-        "Porcelain panels print 'Panel Price per Sq.ft.' and a second column "
-        "whose header wraps as 'Price Per Sq. Ft. by the Crate'. "
-        "Natural stone, engineered quartz, porcelain slabs, and precious stone "
-        "pages do not print a price unit. The 'Category' letter (or number on "
-        "some porcelain rows) is Mont's own price group. 'Last Column' is "
-        "recorded as printed; the list does not define it."
+        "Mont porcelain panels, porcelain slabs, and porcelain tile are "
+        "excluded from this catalog and from budget tiers. "
+        "Natural stone, engineered quartz, and precious stone pages do not "
+        "print a price unit. The 'Category' letter is Mont's own price group. "
+        "'Last Column' is recorded as printed; the list does not define it."
     )
+    excluded_notes = [PORCELAIN_EXCLUSION_NOTE] if excluded_count else []
     return SupplierCatalog(
         supplier=SUPPLIER,
         effective_date=EFFECTIVE_DATE,
@@ -314,4 +295,6 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
         items=items,
         parse_warnings=warnings,
         skipped_count=skipped,
+        excluded_count=excluded_count,
+        excluded_notes=excluded_notes,
     )
