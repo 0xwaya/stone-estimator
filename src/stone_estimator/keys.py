@@ -91,21 +91,25 @@ def remember_configured_key(session: Session, raw: str) -> None:
     if tenant_id is None:
         return
     if session.get(Tenant, tenant_id) is None:
-        create_tenant(session, tenant_id, tenant_id)
+        try:
+            with session.begin_nested():
+                create_tenant(session, tenant_id, tenant_id)
+        except IntegrityError:
+            pass
     digest = hash_api_key(raw)
     if session.scalar(select(ApiKeyRow).where(ApiKeyRow.key_hash == digest)) is not None:
         return
     secret = raw.split(".", 2)[2]
-    session.add(
-        ApiKeyRow(
-            tenant_id=tenant_id,
-            name="configured",
-            key_hash=digest,
-            key_prefix=secret[:_PREFIX_LEN],
-        )
-    )
     try:
         with session.begin_nested():
+            session.add(
+                ApiKeyRow(
+                    tenant_id=tenant_id,
+                    name="configured",
+                    key_hash=digest,
+                    key_prefix=secret[:_PREFIX_LEN],
+                )
+            )
             session.flush()
     except IntegrityError:
         return
