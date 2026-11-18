@@ -1,0 +1,229 @@
+"""Server-rendered pages: home, estimator, check results, and no cost leaks."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from stone_estimator.config import Settings, get_settings
+from stone_estimator.db.session import dispose_engine
+from stone_estimator.main import create_app
+from tests.conftest import DATA_DIR
+
+LEAKS = (
+    "internal_breakdown",
+    "representative_price",
+    "comparable_cents",
+    "price_spread",
+    "slab_unit_cost",
+    "slab_markup",
+    "min_profit",
+    "cost_plus",
+    "supplier_tax",
+    "Slab cost",
+    "Fabricator and installer",
+    "representative cost",
+    "basis point",
+)
+
+
+@pytest.fixture
+def client() -> TestClient:
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: Settings(data_dir=DATA_DIR)
+    return TestClient(app)
+
+
+def _assert_no_leaks(text: str) -> None:
+    for marker in LEAKS:
+        assert marker not in text, marker
+
+
+def _form(**overrides: object) -> dict[str, str]:
+    body = {
+        "tenant_id": "example",
+        "approx_sq_ft": "40",
+        "material_category": "quartz",
+        "material_name": "Example White",
+        "thickness": "3cm",
+        "customer_type": "homeowner",
+        "customer_relationship": "repeat",
+        "customer_name": "Alex Rivera",
+        "project_name": "Kitchen",
+        "project_address": "100 Main St",
+        "project_state": "OH",
+        "installed_price": "55.00",
+    }
+    for key, value in overrides.items():
+        if value is None:
+            body.pop(key, None)
+        else:
+            body[key] = str(value)
+    return body
+
+
+def test_home_renders(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    page = response.text
+    assert "A ballpark before anyone measures." in page
+    assert 'href="/estimate"' in page
+    assert "good, better, and best" in page
+    assert "branded PDF" in page
+    assert "Example Countertops" not in page
+    assert "Not Found" not in page
+    _assert_no_leaks(page)
+
+
+def test_estimator_page_renders(client: TestClient) -> None:
+    response = client.get("/estimate")
+    assert response.status_code == 200
+    page = response.text
+    assert "Estimate a countertop" in page
+    assert 'name="approx_sq_ft"' in page
+    assert 'name="approx_linear_ft"' in page
+    assert 'name="approx_depth_in"' in page
+    assert "Quartz" in page and "Granite" in page
+    assert "Quartzite" in page and "Marble" in page
+    assert "Homeowner" in page and "Repeat" in page
+    assert "Kitchen sink cutout" in page
+    assert 'type="password"' in page
+    assert "sessionStorage" not in page
+    _assert_no_leaks(page)
+
+
+def test_check_flow_renders_customer_prices(client: TestClient) -> None:
+    response = client.post("/estimate", data=_form(**{"addon_kitchen_sink_cutout": "1"}))
+    assert response.status_code == 200
+    page = response.text
+    assert "subject to change" in page.lower()
+    assert "Deposit" in page
+    assert "$2,300.00" in page
+    assert "$1,150.00" in page
+    assert "Card fee" in page or "card payment" in page.lower()
+    assert "Kitchen sink cutout" in page
+    assert "Alex Rivera" in page
+    assert "slab_unit_cost" not in page
+    _assert_no_leaks(page)
+
+
+def test_linear_size_and_needs_review(client: TestClient) -> None:
+    response = client.post(
+        "/estimate",
+        data=_form(
+            approx_sq_ft=None,
+            approx_linear_ft="10",
+            approx_depth_in="25.5",
+            project_state="KY",
+        ),
+    )
+    assert response.status_code == 200
+    page = response.text
+    assert "21.25" in page
+    assert "needs review" in page.lower()
+    _assert_no_leaks(page)
+
+
+def test_missing_size_is_a_form_error(client: TestClient) -> None:
+    response = client.post("/estimate", data=_form(approx_sq_ft=None))
+    assert response.status_code == 422
+    assert "square feet" in response.text.lower()
+    assert "text/html" in response.headers["content-type"]
+
+
+def test_catalog_budget_options_hide_supplier_costs(tmp_path: Path) -> None:
+    from stone_estimator.stone.catalog import save_supplier_catalog
+    from stone_estimator.stone.suppliers import parse_source
+
+    data = tmp_path / "data"
+    shutil.copytree(DATA_DIR / "tenants" / "example", data / "tenants" / "example")
+    shutil.copytree(DATA_DIR / "tax", data / "tax")
+    fixture = (
+        Path(__file__).resolve().parent / "fixtures" / "suppliers" / "example-mont-pricelist.txt"
+    )
+    save_supplier_catalog(data, "example", "example-mont", parse_source("mont", fixture))
+
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: Settings(data_dir=data)
+    client = TestClient(app)
+    response = client.post(
+        "/estimate",
+        data=_form(
+            material_category="granite",
+            material_name="Example",
+            installed_price=None,
+            customer_relationship="repeat",
+        ),
+    )
+    assert response.status_code == 200
+    page = response.text
+    assert "Good" in page and "Better" in page and "Best" in page
+    assert "Mont Surfaces" in page
+    assert "subject to change" in page.lower()
+    assert "Deposit split" in page
+    assert "Cash or Zelle" in page
+    _assert_no_leaks(page)
+    assert "example-mont" not in page
+
+
+def test_static_assets_and_script_hide_costs(client: TestClient) -> None:
+    from importlib.resources import files
+
+    root = files("stone_estimator.web")
+    assert root.joinpath("templates/home.html").is_file()
+    assert root.joinpath("templates/estimate.html").is_file()
+    assert root.joinpath("static/app.css").is_file()
+    assert root.joinpath("static/estimate.js").is_file()
+
+    css = client.get("/static/app.css")
+    script = client.get("/static/estimate.js")
+    assert css.status_code == 200
+    assert "text/css" in css.headers["content-type"]
+    assert script.status_code == 200
+    text = script.text
+    assert "sessionStorage" in text
+    assert "X-API-Key" in text
+    assert "console.log" not in text
+    _assert_no_leaks(text)
+    _assert_no_leaks(css.text)
+
+
+def test_quote_without_database_is_friendly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"sqlite:///{tmp_path / 'empty.db'}"
+    monkeypatch.setenv("STONE_ESTIMATOR_DATABASE_URL", url)
+    monkeypatch.setenv("STONE_ESTIMATOR_DATA_DIR", str(DATA_DIR))
+    get_settings.cache_clear()
+    dispose_engine()
+    token = "sek.example." + ("a" * 32)
+    body = {
+        "tenant_id": "example",
+        "customer": {"name": "Alex Rivera"},
+        "project_name": "Kitchen",
+        "project_address": "100 Main St",
+        "material_category": "quartz",
+        "material_name": "Example White",
+        "thickness": "3cm",
+        "approx_sq_ft": 40,
+        "rate_cents_per_sq_ft": 5500,
+        "customer_type": "homeowner",
+        "customer_relationship": "repeat",
+    }
+    try:
+        client = TestClient(create_app())
+        missing = client.post("/v1/quotes", json=body)
+        assert missing.status_code == 401
+        response = client.post("/v1/quotes", headers={"X-API-Key": token}, json=body)
+        assert response.status_code == 503
+        detail = response.json()["detail"]
+        assert "database isn't available" in detail
+        assert token not in response.text
+        assert "empty.db" not in response.text
+        assert "traceback" not in response.text.lower()
+        assert "api_keys" not in response.text.lower()
+    finally:
+        dispose_engine()
+        get_settings.cache_clear()

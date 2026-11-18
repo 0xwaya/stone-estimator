@@ -1,0 +1,224 @@
+{% extends "base.html" %}
+{% block title %}Estimate · {{ app_name }}{% endblock %}
+{% block content %}
+  <div class="wrap estimate">
+    {% if result %}
+    <section class="result" aria-labelledby="result-heading">
+      <p class="eyebrow">{{ result.stage }} · {% if result.sq_ft %}about {{ result.sq_ft }} sq ft{% else %}size pending{% endif %}</p>
+      <h1 id="result-heading" tabindex="-1">Budget options</h1>
+      <p class="disclaimer">{{ result.disclaimer }}</p>
+      {% if result.blocks_approval %}
+      <p class="banner" role="status">This estimate can't be finalized until the review items below are resolved.</p>
+      {% endif %}
+      {% if result.needs_review %}
+      <section class="review" aria-labelledby="needs-review-heading">
+        <h2 id="needs-review-heading">Needs review</h2>
+        <ul>
+          {% for flag in result.needs_review %}
+          <li>{{ flag.message }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+      {% if result.empty_options %}
+      <p class="empty-options">No supplier ballpark is on file for this price book. Enter an installed price per square foot if you want a firm total you can save.</p>
+      {% else %}
+      <p class="card-note">Cash or Zelle is the base total. A card payment adds the fee shown on each option.</p>
+      <div class="options">
+        {% for option in result.options %}
+        <article class="option option-{{ option.tier }}">
+          <p class="tier">{{ option.tier_label }}</p>
+          <p class="price">{{ option.total }}</p>
+          {% if option.example_color %}<p class="color">{{ option.example_color }}</p>{% endif %}
+          <p class="meta">{{ option.supplier }}{% if option.list_name %} · {{ option.list_name }}{% endif %}{% if option.page_number %} · page {{ option.page_number }}{% endif %} · {{ option.effective_date }}</p>
+          {% if option.stale %}<p class="stale">This supplier list is old. Confirm the price before you send a quote.</p>{% endif %}
+          <p>Cash or Zelle {{ option.cash_total }}</p>
+          {% if option.card_fee %}
+          <p>Card fee {{ option.card_fee }} · card total {{ option.card_total }}</p>
+          {% endif %}
+          {% if option.deposit %}
+          <h3>Deposit split</h3>
+          <ul class="money-list">
+            {% for row in option.deposit %}
+            <li><span>{{ row.label }}</span><span>{{ row.amount }}</span></li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          {% if option.also_available %}
+          <p class="meta">Also available: {{ option.also_available | join(", ") }}</p>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if result.total %}
+      <section class="firm" aria-labelledby="firm-heading">
+        <h2 id="firm-heading">Firm total</h2>
+        <p class="price">{{ result.total }}</p>
+        {% if result.material %}<p class="meta">{{ result.material }}</p>{% endif %}
+        {% if result.lines %}
+        <ul class="money-list">
+          {% for line in result.lines %}
+          <li><span>{{ line.description }}</span><span>{{ line.amount }}</span></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if result.deposit %}
+        <h3>Deposit split</h3>
+        <ul class="money-list">
+          {% for row in result.deposit %}
+          <li><span>{{ row.label }}</span><span>{{ row.amount }}</span></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if result.card_fee %}
+        <p>Cash or Zelle is {{ result.total }}. A card payment adds {{ result.card_fee }} (card total {{ result.card_total }}).</p>
+        {% endif %}
+        {% if result.tax_note %}<p>{{ result.tax_note }}</p>{% endif %}
+      </section>
+      {% endif %}
+      {% if result.notes %}
+      <section aria-labelledby="notes-heading">
+        <h2 id="notes-heading">Notes</h2>
+        <ul>
+          {% for flag in result.notes %}
+          <li>{{ flag.message }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+      {% if result.cpa_note %}<p class="fine">{{ result.cpa_note }}</p>{% endif %}
+    </section>
+    {% else %}
+    <p class="eyebrow">Preliminary</p>
+    <h1>Estimate a countertop</h1>
+    <p class="lede">Enter a rough size. You'll get good, better, and best ballpark options when a supplier list is on file, plus the deposit split, the card fee, and any needs-review flags.</p>
+    {% endif %}
+
+    {% if errors %}
+    <div class="errors" role="alert" tabindex="-1">
+      <h2>Check these</h2>
+      <ul>
+        {% for error in errors %}
+        <li>{{ error }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <form class="job-form" method="post" action="/estimate">
+      <fieldset>
+        <legend>Price book</legend>
+        <label for="tenant_id">Price book id</label>
+        <input id="tenant_id" name="tenant_id" required autocomplete="off" value="{{ values.tenant_id }}" maxlength="64">
+        <p class="hint" id="tenant-hint">Each company has its own id. The example book is included so you can try a ballpark.</p>
+        <button class="button button-quiet" type="submit" formmethod="get" formaction="/estimate">Load extras for this price book</button>
+      </fieldset>
+
+      <fieldset>
+        <legend>Rough size</legend>
+        <p class="hint">Use square feet, or a length and a depth. If you fill in both, square feet is used.</p>
+        <label for="approx_sq_ft">Approximate square feet</label>
+        <input id="approx_sq_ft" name="approx_sq_ft" inputmode="decimal" autocomplete="off" value="{{ values.approx_sq_ft }}" placeholder="40">
+        <div class="pair">
+          <div>
+            <label for="approx_linear_ft">Length in feet</label>
+            <input id="approx_linear_ft" name="approx_linear_ft" inputmode="decimal" autocomplete="off" value="{{ values.approx_linear_ft }}">
+          </div>
+          <div>
+            <label for="approx_depth_in">Depth in inches</label>
+            <input id="approx_depth_in" name="approx_depth_in" inputmode="decimal" autocomplete="off" value="{{ values.approx_depth_in }}" placeholder="25.5">
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Material</legend>
+        <label for="material_category">Type</label>
+        <select id="material_category" name="material_category">
+          {% for value, label in [("quartz", "Quartz"), ("granite", "Granite"), ("quartzite", "Quartzite"), ("marble", "Marble")] %}
+          <option value="{{ value }}" {% if values.material_category == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <label for="material_name">Color or name <span class="optional">optional</span></label>
+        <input id="material_name" name="material_name" autocomplete="off" value="{{ values.material_name }}" maxlength="200">
+        <p class="hint" id="thickness-label">Thickness</p>
+        <div class="segment" role="radiogroup" aria-labelledby="thickness-label">
+          {% for value, label in [("2cm", "2 cm"), ("3cm", "3 cm")] %}
+          <label><input type="radio" name="thickness" value="{{ value }}" {% if values.thickness == value %}checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+        </div>
+        <label for="installed_price">Installed price per sq ft <span class="optional">optional</span></label>
+        <input id="installed_price" name="installed_price" inputmode="decimal" autocomplete="off" value="{{ values.installed_price }}" placeholder="65.00">
+        <p class="hint">Leave this blank for a ballpark only. Enter the price you would quote per square foot when you want a firm total to save.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Customer</legend>
+        <p class="hint" id="type-label">Customer type</p>
+        <div class="segment segment-3" role="radiogroup" aria-labelledby="type-label">
+          {% for value, label in [("homeowner", "Homeowner"), ("contractor", "Contractor"), ("business", "Business")] %}
+          <label><input type="radio" name="customer_type" value="{{ value }}" {% if values.customer_type == value %}checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+        </div>
+        <p class="hint" id="relationship-label">New or repeat</p>
+        <div class="segment" role="radiogroup" aria-labelledby="relationship-label">
+          {% for value, label in [("new", "New"), ("repeat", "Repeat")] %}
+          <label><input type="radio" name="customer_relationship" value="{{ value }}" {% if values.customer_relationship == value %}checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+        </div>
+        <label for="customer_name">Customer name <span class="optional">for the quote</span></label>
+        <input id="customer_name" name="customer_name" autocomplete="name" value="{{ values.customer_name }}" maxlength="200">
+        <label for="project_name">Project</label>
+        <input id="project_name" name="project_name" autocomplete="off" value="{{ values.project_name }}" maxlength="200">
+        <label for="project_address">Project address</label>
+        <input id="project_address" name="project_address" autocomplete="street-address" value="{{ values.project_address }}" maxlength="200">
+        <label for="project_state">State <span class="optional">optional</span></label>
+        <input id="project_state" name="project_state" maxlength="2" autocapitalize="characters" autocomplete="address-level1" value="{{ values.project_state }}" placeholder="OH">
+      </fieldset>
+
+      <fieldset>
+        <legend>Edges, sinks, and extras</legend>
+        {% if addons %}
+        <p class="hint">Quantities from this price book. Change the price book id, then load extras again, if you switch companies.</p>
+        <ul class="extras">
+          {% for addon in addons %}
+          <li>
+            <label for="addon_{{ addon.code }}">{{ addon.description }}</label>
+            <input id="addon_{{ addon.code }}" name="addon_{{ addon.code }}" type="number" inputmode="numeric" min="0" max="1000" step="1" value="{{ addon.quantity }}">
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="hint">This price book has no extras on file.</p>
+        {% endif %}
+      </fieldset>
+
+      <button class="button button-primary" type="submit">See budget options</button>
+    </form>
+
+    <section class="save" id="quote-actions" aria-labelledby="save-heading"
+      data-placeholder-name="{{ placeholders.name }}"
+      data-placeholder-project="{{ placeholders.project }}"
+      data-placeholder-address="{{ placeholders.address }}">
+      <h2 id="save-heading">Save, finalize, download</h2>
+      <p>Saving and the PDF need the API key for this price book. The key stays in this browser tab and is sent only as a request header. It is not stored on the server and it is not written into the page.</p>
+      <noscript><p>Those actions need JavaScript so the key never travels in the page address.</p></noscript>
+      <label for="api-key">API key</label>
+      <input id="api-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <div class="action-row">
+        <button class="button button-primary" id="save-quote" type="button">Save quote</button>
+        <button class="button" id="finalize-quote" type="button">Finalize</button>
+        <button class="button" id="download-pdf" type="button">Download PDF</button>
+        <button class="button button-quiet" id="forget-key" type="button">Forget key</button>
+      </div>
+      <p id="quote-status" role="status" aria-live="polite"></p>
+    </section>
+    {% if request_payload %}
+    <script type="application/json" id="estimate-request">{{ request_payload | tojson }}</script>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', path='estimate.js') }}"></script>
+{% endblock %}

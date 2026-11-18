@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
+from sqlalchemy.exc import ArgumentError, InterfaceError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from stone_estimator.config import get_settings
@@ -14,6 +15,16 @@ from stone_estimator.db.session import (
     open_tenant_session,
     validate_tenant_id,
 )
+
+# Shown instead of a server error when quote routes cannot open the database.
+# The message is fixed so connection strings, paths, and driver errors stay out
+# of the response.
+DATABASE_UNAVAILABLE_DETAIL = (
+    "Quotes can't be saved right now because the database isn't available. "
+    "You can still run an estimate on this page."
+)
+
+_DB_SETUP_ERRORS = (OperationalError, ProgrammingError, InterfaceError, ArgumentError)
 
 
 def tenant_id_from_request(request: Request) -> str:
@@ -26,6 +37,21 @@ def tenant_id_from_request(request: Request) -> str:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def raise_if_database_unavailable(exc: BaseException) -> None:
+    """Turn a missing or unusable database into a 503 with a fixed message.
+
+    The original error can name a path or a server. It is not copied into the
+    response. Callers still raise unrelated exceptions unchanged.
+    """
+    if isinstance(exc, _DB_SETUP_ERRORS):
+        raise HTTPException(status_code=503, detail=DATABASE_UNAVAILABLE_DETAIL) from exc
+    if isinstance(exc, RuntimeError):
+        text = str(exc).lower()
+        unavailable = ("postgres", "database", "alembic", "row level", "row-level")
+        if any(word in text for word in unavailable):
+            raise HTTPException(status_code=503, detail=DATABASE_UNAVAILABLE_DETAIL) from exc
+
+
 def get_db(
     tenant_id: Annotated[str, Depends(tenant_id_from_request)],
 ) -> Iterator[Session]:
@@ -34,8 +60,19 @@ def get_db(
     ``GET /health`` and ``POST /v1/estimate/check`` do not use this. Quote routes
     use ``require_api_key``, which binds the tenant taken from the API key.
     """
-    with open_tenant_session(get_session_factory(), tenant_id) as session:
-        yield session
+    try:
+        factory = get_session_factory()
+    except Exception as exc:
+        raise_if_database_unavailable(exc)
+        raise
+    try:
+        with open_tenant_session(factory, tenant_id) as session:
+            yield session
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise_if_database_unavailable(exc)
+        raise
 
 
 @dataclass
@@ -63,10 +100,21 @@ def require_api_key(request: Request) -> Iterator[TenantContext]:
     if tenant_id is None:
         raise HTTPException(status_code=401, detail="invalid API key")
     configured = get_settings().api_key
-    with open_tenant_session(get_session_factory(), tenant_id) as session:
-        if configured is not None and hmac.compare_digest(token.encode(), configured.encode()):
-            remember_configured_key(session, token)
-        key = find_active_key(session, token)
-        if key is None:
-            raise HTTPException(status_code=401, detail="invalid API key")
-        yield TenantContext(tenant_id=tenant_id, api_key_id=key.id, session=session)
+    try:
+        factory = get_session_factory()
+    except Exception as exc:
+        raise_if_database_unavailable(exc)
+        raise
+    try:
+        with open_tenant_session(factory, tenant_id) as session:
+            if configured is not None and hmac.compare_digest(token.encode(), configured.encode()):
+                remember_configured_key(session, token)
+            key = find_active_key(session, token)
+            if key is None:
+                raise HTTPException(status_code=401, detail="invalid API key")
+            yield TenantContext(tenant_id=tenant_id, api_key_id=key.id, session=session)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise_if_database_unavailable(exc)
+        raise
