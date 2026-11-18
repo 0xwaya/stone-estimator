@@ -54,13 +54,20 @@ cost_plus:
   min_profit_small_job_cents: 50000
   small_job_max_sq_ft: 35
 
+# Deposit rules (Edward, Nov 18, 2026):
+#   - Small jobs (10 sq ft or less): lump sum on completion.
+#   - Repeat customer: 50/50.
+#   - New contractor, or a larger job: 60/40.
+# The engine does not yet know whether a customer is new or repeat; that needs a
+# customer-type field on the quote request. The "larger job" size or dollar cutoff
+# is still not set.
 terms:
   small_job_max_sq_ft: 10      # agreed: jobs of 10 sq ft or less are lump sum on completion
-  large_job_min_sq_ft: null    # TBD: 60/40 threshold not decided
+  large_job_min_sq_ft: null    # TBD: size cutoff for 60/40 not set (new contractors get 60/40 regardless)
   large_job_min_cents: null    # TBD
 
 payment:
-  card_fee_bps: null           # TBD: fee applies only to card payments via a Stripe link
+  card_fee_bps: 300            # 3% (Edward, Nov 18, 2026); card payments via a Stripe link only, credit only
   cash_discount: false         # cash/Zelle is quoted at the base price
 
 # Client-specific overrides (not core). Applied by the generic override step.

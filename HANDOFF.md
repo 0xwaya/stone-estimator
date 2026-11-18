@@ -166,7 +166,7 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 | Chevron | Category and price unknown. No price-book entry, so pricing a Chevron job raises `PricingConfigError`. |
 | Marble band | No band on the price list; marble prices but flags `price_band_missing`. |
 | Large-job threshold (60/40) | `null` (TBD). Small jobs (10 sq ft or less) are settled. |
-| Card fee rate | `null` (TBD). Max 3%, credit cards only. |
+| Card fee rate | Urban Stone: 300 bps (3%), set Nov 18, 2026. Max 3%, credit cards only. |
 | CPA review | Tax treatment, dual-role election, and the past quote that showed a tax line. Then set `CPA_CONFIRMED = True` with the review date here. |
 | Ohio county rates | `data/tax/rates.yaml` has five counties (Q4 2026). Decide coverage and a quarterly update owner. |
 | Tear-out, edge upgrades, backsplash prices | Not on any list; add price-book entries when known. |

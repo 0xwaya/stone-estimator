@@ -209,10 +209,10 @@ CASES: list[dict[str, Any]] = [
 def test_past_quote_reproduces_to_the_cent(
     case: dict[str, Any], t001_book: PriceBook, tax_table: TaxTable
 ) -> None:
-    book = t001_book
-    if case.get("card_fee_bps") is not None:
-        payment = book.payment.model_copy(update={"card_fee_bps": case["card_fee_bps"]})
-        book = book.model_copy(update={"payment": payment})
+    # Pin the card fee to what the historic quote used (None = no card line), so the
+    # tenant's current rate doesn't change past quotes.
+    payment = t001_book.payment.model_copy(update={"card_fee_bps": case.get("card_fee_bps")})
+    book = t001_book.model_copy(update={"payment": payment})
     quote = price_quote(req(**case["request"]), book, tax_table)
     assert quote.subtotal_cents == case["subtotal"]
     assert quote.tax_cents == case["tax"]

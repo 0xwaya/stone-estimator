@@ -138,8 +138,19 @@ def test_card_fee_from_config(example_book: PriceBook, tax_table: TaxTable) -> N
 
 
 def test_no_card_fee_when_rate_unset(t001_book: PriceBook, tax_table: TaxTable) -> None:
-    q = price_quote(make_request(tenant_id="t001", rate_cents_per_sq_ft=6500), t001_book, tax_table)
+    book = t001_book.model_copy(
+        update={"payment": t001_book.payment.model_copy(update={"card_fee_bps": None})}
+    )
+    q = price_quote(make_request(tenant_id="t001", rate_cents_per_sq_ft=6500), book, tax_table)
     assert q.card_fee_cents is None and q.card_total_cents is None
+
+
+def test_t001_card_fee_is_three_percent(t001_book: PriceBook, tax_table: TaxTable) -> None:
+    assert t001_book.payment.card_fee_bps == 300
+    q = price_quote(make_request(tenant_id="t001", rate_cents_per_sq_ft=6500), t001_book, tax_table)
+    assert q.card_fee_cents is not None
+    assert q.card_total_cents == q.total_cents + q.card_fee_cents
+    assert "card_fee_above_visa_cap" not in {f.code for f in q.flags}
 
 
 def test_card_fee_above_visa_cap_flagged(example_book: PriceBook, tax_table: TaxTable) -> None:

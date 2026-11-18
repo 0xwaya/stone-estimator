@@ -28,7 +28,7 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 
 ## Waiting on Edward
 
-Large-job (60/40) threshold · card fee rate · Chevron category and price · marble band · branding kit location · CPA review · county coverage · deploy target.
+Large-job (60/40) size cutoff · new-vs-repeat customer field · Chevron category and price · marble band · branding kit location · CPA review · county coverage · deploy target.
 
 ## Contract changes
 
