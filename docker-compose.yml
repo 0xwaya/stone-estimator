@@ -1,0 +1,26 @@
+# Local Postgres for Stone Estimator. No password is stored here.
+# The database listens on localhost only and accepts local TCP connections
+# without a password. Do not publish this port on a shared network.
+#   docker compose up -d
+# Migrate with the owner URL, then point the app at the non-owner role.
+# See the Database section of HANDOFF.md.
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: ${POSTGRES_DB:-stone_estimator}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - stone_estimator_pg:/var/lib/postgresql/data
+
+volumes:
+  stone_estimator_pg:

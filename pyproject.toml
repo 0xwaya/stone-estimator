@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stone-estimator"
+version = "0.1.0"
+description = "Estimating and quoting for stone and countertop contractors."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+dependencies = [
+    "fastapi==0.163.1",
+    "uvicorn[standard]==0.54.0",
+    "pydantic==2.14.3",
+    "pydantic-settings==2.16.3",
+    "pyyaml==6.0.3",
+    "reportlab==5.1.0",
+    "sqlalchemy==2.1.9",
+    "alembic==1.20.1",
+]
+
+[project.optional-dependencies]
+postgres = [
+    "psycopg[binary]==3.3.9",
+]
+
+dev = [
+    "pytest==9.2.0",
+    "httpx==0.28.1",
+    "ruff==0.17.5",
+    "pypdf==7.1.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "postgres: integration tests that need STONE_ESTIMATOR_TEST_DATABASE_URL",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

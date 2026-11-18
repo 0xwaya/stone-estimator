@@ -1,0 +1,79 @@
+# Price book for tenant t001 (first customer). Tenant data, not product defaults.
+# Imported Nov 17, 2026 from Stone Bot's references:
+#   - Contractor Pricing 2026 price list (PDF, final + working copy; identical text)
+#   - Quote template README: standing pricing rules dated Nov 11, 2026
+#   - Quote log entries Oct 27 - Nov 11, 2026 (add-on prices used on issued quotes)
+# Edward must confirm these numbers before they are used on live quotes.
+# Money is integer cents. Rates are basis points (1 bp = 0.01%).
+tenant_id: t001
+currency: USD
+default_state: OH
+confirmed_by_owner: false
+
+price_lists:
+  # Add-on prices in effect on quotes dated Oct 27 - Nov 10, 2026 (from the quote log).
+  - id: "2026-10"
+    effective_from: 2026-10-27
+    materials: &bands_2026
+      granite:   {thickness: 3cm, min_cents_per_sq_ft: 5200, max_cents_per_sq_ft: 6200}
+      quartz:    {thickness: 3cm, min_cents_per_sq_ft: 6000, max_cents_per_sq_ft: 7800}
+      quartzite: {thickness: 3cm, min_cents_per_sq_ft: 7200, max_cents_per_sq_ft: 16000}
+      marble:    {thickness: 3cm, min_cents_per_sq_ft: null, max_cents_per_sq_ft: null}  # band TBD
+      # chevron: intentionally absent until its category and price are defined (open item)
+    addons:
+      kitchen_sink_cutout:   {description: "Kitchen undermount sink cutout", unit_price_cents: 15000}
+      vanity_sink_cutout:    {description: "Vanity undermount sink cutout", unit_price_cents: 7500}
+      vanity_bowl_ceramic:   {description: "Vanity sink, white ceramic undermount bowl", unit_price_cents: 5000}
+      outlet_cutout:         {description: "Outlet cutout on full-height backsplash", unit_price_cents: 7500}
+      counterbalance:        {description: "Counterbalance support", unit_price_cents: 10000}
+      faucet_hole:           {description: "Faucet hole", unit_price_cents: 0}
+      sink_18ga_stainless:   {description: "18-gauge stainless kitchen sink", unit_price_cents: 12000}
+      sink_16ga_upgrade:     {description: "16-gauge stainless kitchen sink upgrade", unit_price_cents: 29000}
+  # Standing rules from the quote template README, Nov 11, 2026.
+  - id: "2026-11"
+    effective_from: 2026-11-11
+    materials: *bands_2026
+    addons:
+      kitchen_sink_cutout:   {description: "Kitchen sink cutout", unit_price_cents: 20000}
+      vanity_sink_cutout:    {description: "Vanity sink cutout", unit_price_cents: 10000}
+      vanity_bowl_ceramic:   {description: "Vanity sink, white ceramic undermount bowl", unit_price_cents: 5000}
+      cooktop_cutout_onsite: {description: "Cooktop cutout, on site", unit_price_cents: 25000}
+      outlet_cutout:         {description: "Outlet cutout on full-height backsplash", unit_price_cents: 7500}
+      faucet_hole:           {description: "Faucet hole", unit_price_cents: 0}
+      onsite_sink_cutout_existing_top: {description: "On-site sink cut-out in an existing top", unit_price_cents: 25000}
+      counterbalance:        {description: "Counterbalance support", unit_price_cents: 10000}
+      sink_18ga_stainless:   {description: "18-gauge stainless kitchen sink", unit_price_cents: 12000}
+      sink_16ga_upgrade:     {description: "16-gauge stainless kitchen sink upgrade", unit_price_cents: 29000}
+
+# Cost-plus mode (internal). Raw margins live here only, never in docs.
+cost_plus:
+  slab_markup_bps: 2000
+  fab_install_cents_per_sq_ft: 1000
+  fabricator_installer_cents_per_sq_ft: 2600
+  min_profit_cents: 100000
+  min_profit_small_job_cents: 50000
+  small_job_max_sq_ft: 35
+
+# Deposit rules (Edward, Nov 18, 2026) — apply to every quote:
+#   - Small jobs (10 sq ft or less): lump sum on completion.
+#   - Repeat customer: 50/50.
+#   - New contractor, or a larger job: 60/40.
+# New vs repeat is QuoteRequest.customer_relationship; customer_type is the
+# contractor flag. The large-job cutoff stays unset; the engine then raises
+# needs_review: large-job cutoff unset when that cutoff could change the split.
+terms:
+  small_job_max_sq_ft: 10      # agreed: jobs of 10 sq ft or less are lump sum on completion
+  large_job_min_sq_ft: null    # still unset; flagged when it matters
+  large_job_min_cents: null
+
+payment:
+  card_fee_bps: 300            # 3% (Edward, Nov 18, 2026); card payments via a Stripe link only, credit only
+  cash_discount: false         # cash/Zelle is quoted at the base price
+
+# Client-specific overrides (not core). Applied by the generic override step.
+overrides:
+  - code: free_sink_promo
+    kind: free_item
+    addon: sink_18ga_stainless
+    description: "Promotion: 18-gauge stainless kitchen sink included free"
+    conditions: {area: kitchen, min_sq_ft: 50}

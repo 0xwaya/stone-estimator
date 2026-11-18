@@ -1,0 +1,8 @@
+EXAMPLE VERIFY LIST — MADE-UP PRICES FOR TESTS ONLY
+Page 1
+Example Alpha                    $12.00      126x63
+
+
+Page 2
+Example Beta                     $18.50      127 x 64 in
+Example Gamma                    $22.00

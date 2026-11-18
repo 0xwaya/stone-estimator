@@ -1,0 +1,11 @@
+EXAMPLE QUARTZ AMERICA SHEET — MADE-UP PRICES FOR TESTS ONLY
+SR NO   PICTURE       NAME OF MATERIAL                      TYPE            Dimension            Price per slab
+  1
+                  EXAMPLE GOLD                   Through Body Printed     138 x 79 in        $          1,440.00
+  2
+                  EXAMPLE GREY                   CALCATTA POLISHED        127 x 64 IN        $            720.00
+ 19
+                  EXAMPLE FOREST                 LEATHER GRANITE          135 x 79 in        $14 PER SFT
+ 25
+                  TAN BROWN 2CM                  POLISH GRANITE           125 x 76 in        $6 PER SFT
+             Visit Us : 9230 Seward Road Fairfield OH-45014
