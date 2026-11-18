@@ -47,6 +47,19 @@ class CustomerRelationship(StrEnum):
     REPEAT = "repeat"
 
 
+class EstimateStage(StrEnum):
+    """When in the job the estimate is made.
+
+    Preliminary is the default when no drawing or measured takeoff is
+    attached. It leads with ballpark supplier budget options and accepts
+    a rough size. Final uses a measured takeoff and the price book; budget
+    options are optional. Deposit and card-fee rules are the same in both.
+    """
+
+    PRELIMINARY = "preliminary"
+    FINAL = "final"
+
+
 class PropertyUse(StrEnum):
     RESIDENTIAL = "residential"
     COMMERCIAL = "commercial"
@@ -117,6 +130,36 @@ class QuoteRequest(BaseModel):
         description="Per-job override: quote the specified material as written, skip substitution",
     )
     thickness: str = Field(pattern=r"^(2cm|3cm)$")
+    stage: EstimateStage | None = Field(
+        default=None,
+        description=(
+            "preliminary or final; default is preliminary unless a drawing "
+            "or measured takeoff is attached"
+        ),
+    )
+    has_drawing: bool = Field(
+        default=False,
+        description="True when a drawing is attached to this estimate",
+    )
+    measured_takeoff: bool = Field(
+        default=False,
+        description="True when a measured takeoff is attached to this estimate",
+    )
+    approx_sq_ft: float | None = Field(
+        default=None,
+        gt=0,
+        description="Rough size for a preliminary estimate, in square feet",
+    )
+    approx_linear_ft: float | None = Field(
+        default=None,
+        gt=0,
+        description="Rough run length in linear feet, used with approx_depth_in",
+    )
+    approx_depth_in: float | None = Field(
+        default=None,
+        gt=0,
+        description="Rough depth in inches, used with approx_linear_ft",
+    )
     pieces: list[Piece] = Field(default_factory=list)
     sq_ft_override: float | None = Field(default=None, gt=0)
     pricing_mode: PricingMode = PricingMode.RATE
@@ -173,6 +216,19 @@ class ReviewFlag(BaseModel):
 class PaymentInstallment(BaseModel):
     label: str
     amount_cents: int
+
+
+def resolve_stage(request: QuoteRequest) -> EstimateStage:
+    """Return the estimate stage, defaulting to preliminary.
+
+    An explicit stage wins. Otherwise a drawing or measured takeoff
+    makes the estimate final; everything else is preliminary.
+    """
+    if request.stage is not None:
+        return request.stage
+    if request.has_drawing or request.measured_takeoff:
+        return EstimateStage.FINAL
+    return EstimateStage.PRELIMINARY
 
 
 class Quote(BaseModel):

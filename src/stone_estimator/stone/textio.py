@@ -92,3 +92,20 @@ def read_source_text(path: Path) -> str:
         err = result.stderr.decode("utf-8", errors="replace").strip()
         raise SourceReadError(f"pdftotext failed: {err or result.returncode}")
     return normalize_pdf_text(result.stdout.decode("utf-8", errors="replace"))
+
+
+def read_source_pages(path: Path) -> list[tuple[int, str]]:
+    """Return 1-indexed (page_number, text) pairs for a source list.
+
+    PDF pages are split on form feeds from ``pdftotext -layout``. A
+    ``.txt`` extract with no form feed is treated as a single page.
+    """
+    text = read_source_text(path)
+    chunks = text.split("\f")
+    pages: list[tuple[int, str]] = []
+    for index, chunk in enumerate(chunks, start=1):
+        if chunk.strip() or (index == 1 and not pages):
+            pages.append((index, chunk))
+    if not pages:
+        pages.append((1, text))
+    return pages

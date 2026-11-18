@@ -11,27 +11,24 @@ from stone_estimator.pipeline.models import PricingMode, Quote, QuoteRequest, Re
 from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError
 from stone_estimator.pipeline.pricing import job_sq_ft, price_quote, round_cents
 from stone_estimator.pipeline.tax import TaxTable
-from stone_estimator.stone.catalog import PriceUnit, SupplierCatalog
+from stone_estimator.stone.catalog import (
+    PriceUnit,
+    SupplierCatalog,
+    SupplierCatalogItem,
+    normalize_color_name,
+)
+from stone_estimator.stone.merge import (
+    BALLPARK_DISCLAIMER,
+    SourceListDate,
+    merge_for_request,
+)
 from stone_estimator.stone.tiers import (
     Tier,
     TierAssignment,
     TierMethod,
     assign_tiers,
-    items_for_slice,
+    tier_cents,
 )
-
-
-def apply_price_adjustment(cents: int, bps: int) -> int:
-    """Apply a basis-point adjustment to a stored supplier cost.
-
-    Item prices stay as printed. A positive bps raises the cost used
-    for budget options (100 bps = 1 percent).
-    """
-    if not bps:
-        return cents
-    factor = (Decimal(10000) + Decimal(bps)) / Decimal(10000)
-    return round_cents(Decimal(cents) * factor)
-
 
 # Default age after which a supplier list is flagged as stale.
 DEFAULT_STALE_AFTER_DAYS = 365
@@ -47,6 +44,30 @@ _CATEGORY_ALIASES: dict[str, set[str]] = {
 }
 
 
+class AlsoAvailable(BaseModel):
+    """Another supplier's listing of the same stone (shared match_key).
+
+    ``comparable_cents`` is internal only and must not appear on
+    customer-facing check responses.
+    """
+
+    supplier: str
+    effective_date: date
+    page_number: int | None = None
+    source_file: str | None = None
+    list_name: str | None = None
+    printed_name: str
+    comparable_cents: int | None = None
+
+
+class PriceSpread(BaseModel):
+    """Internal spread of comparable per-sq-ft cents across suppliers."""
+
+    min_cents: int
+    max_cents: int
+    supplier_count: int
+
+
 class BudgetOption(BaseModel):
     tier: Tier
     supplier: str
@@ -54,6 +75,12 @@ class BudgetOption(BaseModel):
     representative_price_cents: int
     unit: str
     example_color: str | None = None
+    page_number: int | None = None
+    source_file: str | None = None
+    list_name: str | None = None
+    color_no: str | None = None
+    also_available_from: list[AlsoAvailable] = Field(default_factory=list)
+    price_spread: PriceSpread | None = None
     method: TierMethod
     stale: bool
     quote: Quote
@@ -62,10 +89,13 @@ class BudgetOption(BaseModel):
 
 class BudgetOptions(BaseModel):
     supplier: str
-    effective_date: date
+    effective_date: date | None = None
     source_file: str
     method: TierMethod
     stale: bool
+    is_ballpark: bool = True
+    disclaimer: str = BALLPARK_DISCLAIMER
+    source_list_dates: list[SourceListDate] = Field(default_factory=list)
     options: list[BudgetOption] = Field(default_factory=list)
     flags: list[ReviewFlag] = Field(default_factory=list)
 
@@ -134,8 +164,18 @@ def _material_cost_to_slab(
 ) -> tuple[int, int, list[ReviewFlag]]:
     """Turn a representative supplier cost into cost-plus slab inputs."""
     flags: list[ReviewFlag] = []
-    unit = assignment.items[0].unit if assignment.items else PriceUnit.UNSPECIFIED
-    assumed = False
+    item = assignment.items[0] if assignment.items else None
+    # Merged items stamp a per-sq-ft equivalent; use that unit so a
+    # per-slab list is not re-interpreted as a whole-slab job cost.
+    if assignment.unit == PriceUnit.PER_SQ_FT.value or (
+        item is not None and item.equivalent_cents_per_sq_ft is not None
+    ):
+        unit = PriceUnit.PER_SQ_FT
+    elif item is not None:
+        unit = item.unit
+    else:
+        unit = PriceUnit.UNSPECIFIED
+    assumed = bool(item is not None and item.source_unit_assumed)
     if unit is PriceUnit.UNSPECIFIED:
         if assume_unlabeled_unit is None:
             raise PricingConfigError(
@@ -171,9 +211,138 @@ def _material_cost_to_slab(
         raise PricingConfigError("per-piece fixture prices are not used for slab budget options")
     else:
         raise PricingConfigError(f"cannot price budget option with unit {unit}")
-    if assumed:
-        pass
+    if assumed and unit is not PriceUnit.UNSPECIFIED:
+        flags.append(
+            ReviewFlag(
+                code="sourcing_unit_assumed",
+                severity="medium",
+                message="The supplier list did not print a price unit; "
+                f"{unit.value} was assumed for this budget option.",
+            )
+        )
     return slab_count, unit_cost, flags
+
+
+def _example_item(assignment: TierAssignment) -> SupplierCatalogItem | None:
+    if not assignment.items:
+        return None
+    exact = [
+        i
+        for i in assignment.items
+        if i.color_name == assignment.example_color
+        and tier_cents(i) == assignment.representative_price_cents
+    ]
+    if exact:
+        return exact[0]
+    for item in assignment.items:
+        if item.color_name == assignment.example_color:
+            return item
+    return assignment.items[0]
+
+
+def _option_source_flags(
+    item: SupplierCatalogItem | None,
+    *,
+    as_of: date,
+    stale_after_days: int,
+) -> tuple[bool, list[ReviewFlag]]:
+    """Per-option stale / caveat / adjustment flags from the example color."""
+    flags: list[ReviewFlag] = []
+    if item is None:
+        return False, flags
+    supplier = item.source_supplier or "supplier"
+    stale = bool(item.source_stale)
+    if stale and item.source_effective_date is not None:
+        flags.append(
+            ReviewFlag(
+                code="sourcing_price_stale",
+                severity="medium",
+                message=(
+                    f"{supplier} prices effective "
+                    f"{item.source_effective_date.isoformat()} are older than "
+                    f"{stale_after_days} days as of {as_of.isoformat()}."
+                ),
+            )
+        )
+    if item.source_price_caveat == "possibly_understated":
+        flags.append(
+            ReviewFlag(
+                code="sourcing_possibly_understated",
+                severity="medium",
+                message=(
+                    f"{supplier} prices may be slightly under current cost; "
+                    "no automatic adjustment was applied."
+                    if not item.source_price_adjustment_bps
+                    else (
+                        f"{supplier} prices may be slightly under current cost; "
+                        f"a {item.source_price_adjustment_bps} bps adjustment "
+                        "was applied."
+                    )
+                ),
+            )
+        )
+    if item.source_price_adjustment_bps:
+        flags.append(
+            ReviewFlag(
+                code="sourcing_price_adjusted",
+                severity="low",
+                message=(
+                    f"{supplier} representative costs were adjusted by "
+                    f"{item.source_price_adjustment_bps} basis points at budget time."
+                ),
+            )
+        )
+    return stale, flags
+
+
+def _same_entry(left: SupplierCatalogItem, right: SupplierCatalogItem) -> bool:
+    return (
+        (left.source_supplier or "") == (right.source_supplier or "")
+        and left.color_name == right.color_name
+        and (left.source_file or "") == (right.source_file or "")
+        and left.price_cents == right.price_cents
+        and left.page_number == right.page_number
+        and left.highlight == right.highlight
+    )
+
+
+def _also_available(
+    pool_items: list[SupplierCatalogItem], example: SupplierCatalogItem
+) -> tuple[list[AlsoAvailable], PriceSpread | None]:
+    key = example.match_key or normalize_color_name(example.color_name)
+    peers = [
+        item
+        for item in pool_items
+        if (item.match_key or normalize_color_name(item.color_name)) == key
+        and not _same_entry(item, example)
+    ]
+    listings = [example, *peers]
+    cents = [c for item in listings if (c := tier_cents(item)) is not None]
+    supplier_names = {item.source_supplier for item in listings if item.source_supplier}
+    spread = None
+    if cents:
+        spread = PriceSpread(
+            min_cents=min(cents),
+            max_cents=max(cents),
+            supplier_count=len(supplier_names) or 1,
+        )
+    also: list[AlsoAvailable] = []
+    for item in peers:
+        when = item.source_effective_date or example.source_effective_date
+        if when is None:
+            continue
+        also.append(
+            AlsoAvailable(
+                supplier=item.source_supplier or "unknown",
+                effective_date=when,
+                page_number=item.page_number,
+                source_file=item.source_file,
+                list_name=item.source_list_name,
+                printed_name=item.color_name,
+                comparable_cents=tier_cents(item),
+            )
+        )
+    return also, spread
 
 
 def price_budget_options(
@@ -189,86 +358,65 @@ def price_budget_options(
     assume_unlabeled_unit: PriceUnit | None = PriceUnit.PER_SQ_FT,
     include_highlights: bool = False,
 ) -> BudgetOptions:
-    """Price good / better / best options for a job's material.
+    """Price ballpark good / better / best options from merged supplier lists.
 
-    Each option is a full ``Quote`` produced by ``price_quote`` in cost-plus
-    mode. Existing past-quote tests are unchanged because they do not call this
-    function. There is no HTTP route yet; leave ``/v1/estimate/check`` as is.
+    Every active catalog that covers the job's material and thickness is
+    pooled. Tiers are always cost terciles on the merged set so supplier
+    group letters are not mixed. Each option is a full ``Quote`` produced
+    by ``price_quote`` in cost-plus mode. The main rate-mode quote total
+    is not changed by this function. ``include_highlights`` is accepted
+    for compatibility; a highlight row already replaces the same
+    supplier's full-list row during merge.
     """
+    del include_highlights  # merge applies highlight override itself
     if isinstance(catalogs, SupplierCatalog):
         catalogs = [catalogs]
     if not catalogs:
         raise PricingConfigError("no supplier catalogs given")
     day = _as_of(request, as_of)
-    catalog = select_catalog(catalogs, request, catalog_category=catalog_category)
-    wanted = next(iter(_catalog_categories(request, catalog_category)))
-    # Use the catalog's own category name when only one matching category is present.
-    matching = {
-        i.category
-        for i in catalog.items
-        if i.category.lower() in _catalog_categories(request, catalog_category)
-    }
-    slice_category = catalog_category or (next(iter(matching)) if len(matching) == 1 else wanted)
-    items = []
-    for name in _catalog_categories(request, catalog_category):
-        items.extend(
-            items_for_slice(catalog, name, request.thickness, include_highlights=include_highlights)
-        )
-    if not items:
-        raise PricingConfigError(
-            f"no priced items for {request.material_category.value} {request.thickness} "
-            f"in {catalog.supplier}"
-        )
+    if catalog_category:
+        merge_category = catalog_category
+        aliases = None
+    else:
+        merge_category = request.material_category.value
+        aliases = _CATEGORY_ALIASES
+    pool = merge_for_request(
+        catalogs,
+        merge_category,
+        request.thickness,
+        as_of=day,
+        stale_after_days=stale_after_days,
+        aliases=aliases,
+    )
+    # Force cost terciles on a merged pool so group codes from different
+    # suppliers (Mont letters, Daltile Grp, etc.) are not mixed.
+    method = tier_method or TierMethod.COST_TERCILES
     assignments = assign_tiers(
-        items, category=slice_category, thickness=request.thickness, method=tier_method
+        pool.items,
+        category=merge_category,
+        thickness=request.thickness,
+        method=method,
     )
     if not assignments:
         raise PricingConfigError("tier assignment produced no options")
-    stale = _is_stale(catalog, day, stale_after_days)
-    shared_flags: list[ReviewFlag] = []
-    if stale:
-        shared_flags.append(
-            ReviewFlag(
-                code="sourcing_price_stale",
-                severity="medium",
-                message=(
-                    f"{catalog.supplier} prices effective {catalog.effective_date.isoformat()} "
-                    f"are older than {stale_after_days} days as of {day.isoformat()}."
-                ),
-            )
-        )
-    if catalog.price_caveat == "possibly_understated":
-        shared_flags.append(
-            ReviewFlag(
-                code="sourcing_possibly_understated",
-                severity="medium",
-                message=(
-                    f"{catalog.supplier} prices may be slightly under current cost; "
-                    "no automatic adjustment was applied."
-                ),
-            )
-        )
-    adjustment_bps = catalog.price_adjustment_bps or 0
-    if adjustment_bps:
-        shared_flags.append(
-            ReviewFlag(
-                code="sourcing_price_adjusted",
-                severity="low",
-                message=(
-                    f"{catalog.supplier} representative costs were adjusted by "
-                    f"{adjustment_bps} basis points at budget time."
-                ),
-            )
-        )
+
     options: list[BudgetOption] = []
+    shared_flags: list[ReviewFlag] = [
+        ReviewFlag(
+            code="sourcing_ballpark",
+            severity="low",
+            message=BALLPARK_DISCLAIMER + ".",
+        )
+    ]
+    any_stale = False
     for assignment in assignments:
-        used = assignment.model_copy()
-        if adjustment_bps:
-            used.representative_price_cents = apply_price_adjustment(
-                assignment.representative_price_cents, adjustment_bps
-            )
+        example = _example_item(assignment)
+        stale, source_flags = _option_source_flags(
+            example, as_of=day, stale_after_days=stale_after_days
+        )
+        any_stale = any_stale or stale
         slab_count, unit_cost, unit_flags = _material_cost_to_slab(
-            request, used, assume_unlabeled_unit=assume_unlabeled_unit
+            request, assignment, assume_unlabeled_unit=assume_unlabeled_unit
         )
         option_request = request.model_copy(
             update={
@@ -279,29 +427,72 @@ def price_budget_options(
                 "material_name": assignment.example_color or request.material_name,
             }
         )
+        printed_name = example.color_name if example is not None else assignment.example_color
+        option_request = option_request.model_copy(
+            update={"material_name": printed_name or request.material_name}
+        )
         quote = price_quote(option_request, book, tax_table)
-        flags = list(shared_flags) + unit_flags + list(quote.flags)
+        flags = source_flags + unit_flags + list(quote.flags)
         quote = quote.model_copy(update={"flags": flags})
+        supplier = example.source_supplier if example and example.source_supplier else "merged"
+        effective = (
+            example.source_effective_date
+            if example is not None and example.source_effective_date is not None
+            else (pool.source_list_dates[0].effective_date if pool.source_list_dates else day)
+        )
+        also: list[AlsoAvailable] = []
+        spread: PriceSpread | None = None
+        if example is not None:
+            also, spread = _also_available(pool.items, example)
         options.append(
             BudgetOption(
                 tier=assignment.tier,
-                supplier=catalog.supplier,
-                effective_date=catalog.effective_date,
-                representative_price_cents=used.representative_price_cents,
+                supplier=supplier,
+                effective_date=effective,
+                representative_price_cents=assignment.representative_price_cents,
                 unit=assignment.unit,
-                example_color=assignment.example_color,
+                example_color=printed_name,
+                page_number=example.page_number if example is not None else None,
+                source_file=example.source_file if example is not None else None,
+                list_name=example.source_list_name if example is not None else None,
+                color_no=example.color_no if example is not None else None,
+                also_available_from=also,
+                price_spread=spread,
                 method=assignment.method,
                 stale=stale,
                 quote=quote,
                 flags=flags,
             )
         )
+    newest = pool.source_list_dates[0].effective_date if pool.source_list_dates else day
+    if any_stale or any(src.stale for src in pool.source_list_dates):
+        any_stale = True
+        shared_flags.append(
+            ReviewFlag(
+                code="sourcing_price_stale",
+                severity="medium",
+                message=(
+                    "One or more supplier lists in the merged pool are older than "
+                    f"{stale_after_days} days as of {day.isoformat()}."
+                ),
+            )
+        )
+    for option in options:
+        for flag in option.flags:
+            if flag.code in {
+                "sourcing_possibly_understated",
+                "sourcing_price_adjusted",
+            } and flag.code not in {f.code for f in shared_flags}:
+                shared_flags.append(flag)
     return BudgetOptions(
-        supplier=catalog.supplier,
-        effective_date=catalog.effective_date,
-        source_file=catalog.source_file,
+        supplier="merged",
+        effective_date=newest,
+        source_file="merged",
         method=assignments[0].method,
-        stale=stale,
+        stale=any_stale,
+        is_ballpark=True,
+        disclaimer=BALLPARK_DISCLAIMER,
+        source_list_dates=pool.source_list_dates,
         options=options,
         flags=shared_flags,
     )

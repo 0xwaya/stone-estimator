@@ -10,7 +10,7 @@ Contents: [Product](#product) · [1. MVP scope](#1-mvp-scope) · [Sales tax](#sa
 
 Two products on one shared estimating engine, not two codebases (Edward, Nov 18, 2026). The shared core is tenants, price books, deposit terms, tax treatment, PDF render, approval, and API keys.
 
-- **Stone estimator:** the first product, and the one this plan ships first. Estimating and quoting for stone and countertop contractors. Urban Stone Collective is the first customer and the training ground, not the whole product. Next feature after the current prototype is material sourcing: supplier price books feeding good, better, and best budget options. Drawings and layout input are deferred until after that.
+- **Stone estimator:** the first product, and the one this plan ships first. Estimating and quoting for stone and countertop contractors. Urban Stone Collective is the first customer and the training ground, not the whole product. Next feature after the current prototype is material sourcing: merged supplier price books feeding good, better, and best ballpark budget options for preliminary estimates (before a drawing). A final estimate uses a measured takeoff and the price book. Drawings and layout input are deferred until after that.
 - **General contractor estimator:** phase 2, after the stone launch. Same engine, plus trade modules (tile, demo, framing, plumbing, electrical) and job phases. Stone-only logic stays in its own module (`src/stone_estimator/stone/`) so this can be added without a rewrite.
 
 It is not a tool customized to one shop.
@@ -96,7 +96,7 @@ Pricing is sourced from Stone Bot's price lists. The first tenant's price book w
 
 Imported: price bands for granite, quartz and quartzite (3cm), sink and add-on prices, cost-plus settings, deposit thresholds, card fee (3%). Gaps: marble band, Chevron category and price, tear-out, edge upgrades and backsplash prices, large-job threshold.
 
-Supplier cost catalogs (what the shop pays) are a separate feed from the contractor price book. They live only under `STONE_ESTIMATOR_DATA_DIR`, never in the repo, and are the source for good/better/best budget options.
+Supplier cost catalogs (what the shop pays) are a separate feed from the contractor price book. They live only under `STONE_ESTIMATOR_DATA_DIR`, never in the repo, and are the source for good/better/best ballpark budget options. Every catalog row keeps the supplier's printed name, code, price, unit, slab size, list, and page; inferred units are marked. The same stone from two suppliers is kept as two entries. A verification script re-extracts each source PDF and reports match rates by name, not costs.
 
 ### Client-specific overrides (not core)
 

@@ -63,9 +63,19 @@ def piece_sq_ft(length_in: float, depth_in: float) -> int:
 def job_sq_ft(request: QuoteRequest) -> Decimal:
     if request.sq_ft_override is not None:
         return Decimal(str(request.sq_ft_override))
-    if not request.pieces:
-        raise PricingConfigError("no pieces and no sq_ft_override: square footage unknown")
-    return Decimal(sum(piece_sq_ft(p.length_in, p.depth_in) for p in request.pieces))
+    if request.pieces:
+        return Decimal(sum(piece_sq_ft(p.length_in, p.depth_in) for p in request.pieces))
+    if request.approx_sq_ft is not None:
+        return Decimal(str(request.approx_sq_ft))
+    if request.approx_linear_ft is not None and request.approx_depth_in is not None:
+        return (
+            Decimal(str(request.approx_linear_ft))
+            * Decimal(str(request.approx_depth_in))
+            / Decimal(12)
+        )
+    raise PricingConfigError(
+        "no pieces, no sq_ft_override, and no approximate size: square footage unknown"
+    )
 
 
 def _area_sq_ft(request: QuoteRequest, area: str) -> Decimal | None:

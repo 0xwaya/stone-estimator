@@ -12,11 +12,18 @@ from stone_estimator.pipeline.pricebook import PriceBook
 from stone_estimator.pipeline.pricing import price_quote
 from stone_estimator.pipeline.tax import TaxTable
 from stone_estimator.stone.budget import (
-    apply_price_adjustment,
     price_budget_options,
     select_catalog,
 )
-from stone_estimator.stone.catalog import PriceUnit
+from stone_estimator.stone.catalog import (
+    PriceUnit,
+    SupplierCatalog,
+    SupplierCatalogItem,
+    UnitConfidence,
+    finalize_item,
+    normalize_color_name,
+)
+from stone_estimator.stone.merge import apply_price_adjustment, merge_catalog_items
 from stone_estimator.stone.suppliers import parse_source
 from stone_estimator.stone.suppliers.citiquartz import diff_catalogs
 from stone_estimator.stone.suppliers.quartz_america import equivalent_cents_per_sq_ft
@@ -382,3 +389,214 @@ def test_price_adjustment_bps_applied_at_budget_time(
             before.representative_price_cents, 500
         )
         assert after.quote.total_cents > before.quote.total_cents
+
+
+def _catalog(
+    supplier: str,
+    source_file: str,
+    items: list[SupplierCatalogItem],
+    *,
+    effective=date(2026, 3, 16),
+    active: bool = True,
+    adjustment: int = 0,
+    caveat: str | None = None,
+) -> SupplierCatalog:
+    return SupplierCatalog(
+        supplier=supplier,
+        effective_date=effective,
+        source_file=source_file,
+        list_name=f"{supplier} list",
+        items=items,
+        active=active,
+        price_adjustment_bps=adjustment,
+        price_caveat=caveat,
+    )
+
+
+def _item(name: str, cents: int, **kwargs: object) -> SupplierCatalogItem:
+    payload = {
+        "category": "quartz",
+        "color_name": name,
+        "thickness": "3cm",
+        "price_cents": cents,
+        "unit": PriceUnit.PER_SQ_FT,
+        "unit_as_printed": "SQ.FT",
+        "unit_confidence": UnitConfidence.PRINTED,
+    }
+    payload.update(kwargs)
+    return finalize_item(SupplierCatalogItem.model_validate(payload))
+
+
+def test_stored_name_is_never_normalized() -> None:
+    item = _item("Example Providence (NEW) Honed", 1800)
+    assert item.color_name == "Example Providence (NEW) Honed"
+    assert item.match_key == normalize_color_name("Example Providence Honed")
+    assert "(new)" not in item.match_key
+    assert "honed" in item.match_key
+
+
+def test_unit_confidence_inferred_when_unspecified() -> None:
+    item = finalize_item(
+        SupplierCatalogItem(
+            category="granite",
+            color_name="Example Black",
+            thickness="3cm",
+            price_cents=1300,
+            unit=PriceUnit.UNSPECIFIED,
+        )
+    )
+    assert item.unit_confidence is UnitConfidence.INFERRED
+    printed = finalize_item(
+        SupplierCatalogItem(
+            category="quartz",
+            color_name="Example Miami",
+            thickness="3cm",
+            price_cents=1800,
+            unit=PriceUnit.PER_SQ_FT,
+            unit_as_printed="SQ.FT",
+        )
+    )
+    assert printed.unit_confidence is UnitConfidence.PRINTED
+
+
+def test_merge_keeps_same_color_from_two_suppliers() -> None:
+    left = _catalog(
+        "Supplier A",
+        "a.pdf",
+        [_item("Calacatta", 1000, page_number=2)],
+        effective=date(2026, 1, 1),
+    )
+    right = _catalog(
+        "Supplier B",
+        "b.pdf",
+        [_item("Calacatta (new)", 1500, page_number=4)],
+        effective=date(2026, 6, 1),
+    )
+    pool = merge_catalog_items([left, right], "quartz", "3cm")
+    assert len(pool.items) == 2
+    assert {i.source_supplier for i in pool.items} == {"Supplier A", "Supplier B"}
+    names = {i.color_name for i in pool.items}
+    assert names == {"Calacatta", "Calacatta (new)"}
+    assert len({i.match_key for i in pool.items}) == 1
+    # Printed prices are unchanged; each entry keeps its own comparable.
+    by_supplier = {i.source_supplier: i for i in pool.items}
+    assert by_supplier["Supplier A"].price_cents == 1000
+    assert by_supplier["Supplier B"].price_cents == 1500
+    assert by_supplier["Supplier A"].comparable_cents_per_sq_ft == 1000
+    assert by_supplier["Supplier B"].comparable_cents_per_sq_ft == 1500
+
+
+def test_merge_skips_inactive_and_highlight_replaces_full_list() -> None:
+    inactive = _catalog(
+        "Supplier A",
+        "old.pdf",
+        [_item("Calacatta", 900)],
+        active=False,
+    )
+    full = _item("Calacatta", 1200, page_number=1)
+    highlight = _item("Calacatta", 1100, page_number=1, highlight=True)
+    other = _item("Calacatta", 1100, page_number=3, slab_size="126x63", color_no="CT1")
+    # other has a distinct size/code so it is kept alongside the highlight.
+    active = _catalog("Supplier A", "current.pdf", [full, highlight, other])
+    pool = merge_catalog_items([inactive, active], "quartz", "3cm")
+    assert all(i.source_file != "old.pdf" for i in pool.items)
+    names_flags = {(i.color_name, i.highlight, i.slab_size) for i in pool.items}
+    assert ("Calacatta", True, None) in names_flags
+    assert ("Calacatta", False, None) not in names_flags
+    assert ("Calacatta", False, "126x63") in names_flags
+
+
+def test_budget_also_available_and_main_total_unchanged(
+    example_book: PriceBook, tax_table: TaxTable
+) -> None:
+    left = _catalog(
+        "Supplier A",
+        "a.pdf",
+        [
+            _item("Calacatta", 1000, page_number=2),
+            _item("Mid", 2000, page_number=2),
+            _item("High", 3000, page_number=2),
+        ],
+        effective=date(2026, 1, 1),
+    )
+    right = _catalog(
+        "Supplier B",
+        "b.pdf",
+        [_item("Calacatta", 1400, page_number=5)],
+        effective=date(2026, 6, 1),
+    )
+    request = make_request(
+        material_category="quartz",
+        material_name="Example",
+        thickness="3cm",
+        pricing_mode=PricingMode.RATE,
+        rate_cents_per_sq_ft=5500,
+        sq_ft_override=40,
+        slab_count=1,
+    )
+    result = price_budget_options(request, example_book, tax_table, [left, right])
+    assert result.is_ballpark is True
+    assert "subject to change" in result.disclaimer.lower()
+    # Six? No: 3 from A + 1 from B = 4 entries; terciles still produce options.
+    calacatta_options = [o for o in result.options if o.example_color in {"Calacatta"}]
+    assert calacatta_options
+    option = calacatta_options[0]
+    assert option.page_number in {2, 5}
+    assert option.also_available_from
+    alt = option.also_available_from[0]
+    assert alt.supplier in {"Supplier A", "Supplier B"}
+    assert alt.supplier != option.supplier
+    assert alt.printed_name == "Calacatta"
+    assert alt.page_number in {2, 5}
+    assert option.price_spread is not None
+    assert option.price_spread.supplier_count == 2
+    assert option.price_spread.min_cents == 1000
+    assert option.price_spread.max_cents == 1400
+    original = price_quote(request, example_book, tax_table)
+    assert original.total_cents == 40 * 5500
+
+
+def test_preliminary_approx_size_and_final_takeoff(
+    example_book: PriceBook, tax_table: TaxTable
+) -> None:
+    from stone_estimator.pipeline.models import EstimateStage, resolve_stage
+    from stone_estimator.pipeline.pricing import job_sq_ft
+
+    prelim = make_request(
+        sq_ft_override=None,
+        approx_sq_ft=35,
+        rate_cents_per_sq_ft=5500,
+    )
+    assert resolve_stage(prelim) is EstimateStage.PRELIMINARY
+    assert job_sq_ft(prelim) == 35
+
+    linear = make_request(
+        sq_ft_override=None,
+        approx_linear_ft=20,
+        approx_depth_in=24,
+        rate_cents_per_sq_ft=5500,
+    )
+    assert job_sq_ft(linear) == 40  # 20 * 24 / 12
+
+    final = make_request(
+        stage="final",
+        measured_takeoff=True,
+        sq_ft_override=40,
+        rate_cents_per_sq_ft=5500,
+        customer_relationship="repeat",
+    )
+    assert resolve_stage(final) is EstimateStage.FINAL
+    prelim_priced = price_quote(prelim, example_book, tax_table)
+    final_priced = price_quote(final, example_book, tax_table)
+    # Deposit and card-fee rules are identical for the same size and relationship.
+    same_size = make_request(
+        approx_sq_ft=40,
+        sq_ft_override=None,
+        rate_cents_per_sq_ft=5500,
+        customer_relationship="repeat",
+    )
+    prelim_same = price_quote(same_size, example_book, tax_table)
+    assert prelim_same.terms_kind is final_priced.terms_kind
+    assert prelim_same.payment_schedule == final_priced.payment_schedule
+    assert prelim_same.card_fee_cents == final_priced.card_fee_cents
+    assert prelim_priced.sq_ft == 35

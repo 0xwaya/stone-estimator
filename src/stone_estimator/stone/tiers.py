@@ -17,6 +17,8 @@ def tier_cents(item: SupplierCatalogItem) -> int | None:
     Per-slab items contribute their per-sq-ft equivalent (from the printed
     slab size) so they can be compared with per-sq-ft lists.
     """
+    if item.comparable_cents_per_sq_ft is not None:
+        return item.comparable_cents_per_sq_ft
     if item.equivalent_cents_per_sq_ft is not None:
         return item.equivalent_cents_per_sq_ft
     return item.price_cents

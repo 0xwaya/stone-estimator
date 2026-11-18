@@ -14,17 +14,21 @@ from pydantic import BaseModel, Field
 
 from stone_estimator.config import Settings, get_settings
 from stone_estimator.pipeline.models import (
+    EstimateStage,
     LineItem,
     PaymentInstallment,
+    Quote,
     QuoteRequest,
     ReviewFlag,
     TaxTreatment,
     TermsKind,
+    resolve_stage,
 )
 from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, load_pricebook
-from stone_estimator.pipeline.pricing import price_quote
+from stone_estimator.pipeline.pricing import job_sq_ft, price_quote
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import CPA_NOTE, TaxConfigError, TaxTable, load_tax_table
+from stone_estimator.stone.merge import BALLPARK_DISCLAIMER, SourceListDate
 
 router = APIRouter(prefix="/v1/estimate", tags=["estimate"])
 
@@ -41,6 +45,16 @@ class CardOption(BaseModel):
     total_cents: int
 
 
+class AlsoAvailablePublic(BaseModel):
+    """Customer-facing alternate supplier listing. No unit costs."""
+
+    supplier: str
+    effective_date: date
+    page_number: int | None = None
+    list_name: str | None = None
+    printed_name: str
+
+
 class BudgetTierTotal(BaseModel):
     """Customer-facing good / better / best totals. No supplier unit costs."""
 
@@ -48,6 +62,11 @@ class BudgetTierTotal(BaseModel):
     supplier: str
     effective_date: date
     example_color: str | None = None
+    color_no: str | None = None
+    page_number: int | None = None
+    list_name: str | None = None
+    source_file: str | None = None
+    also_available_from: list[AlsoAvailablePublic] = Field(default_factory=list)
     total_cents: int
     cash_or_zelle_total_cents: int
     card_option: CardOption | None = None
@@ -56,10 +75,18 @@ class BudgetTierTotal(BaseModel):
     flags: list[ReviewFlag] = Field(default_factory=list)
 
 
+class BudgetOptionsPayload(BaseModel):
+    is_ballpark: bool = True
+    disclaimer: str = BALLPARK_DISCLAIMER
+    source_list_dates: list[SourceListDate] = Field(default_factory=list)
+    options: list[BudgetTierTotal] = Field(default_factory=list)
+
+
 class CheckResponse(BaseModel):
     valid: bool
     errors: list[str] = Field(default_factory=list)
     tenant_id: str
+    stage: EstimateStage
     price_list_id: str | None = None
     sq_ft: float | None = None
     material: str | None = None
@@ -71,7 +98,7 @@ class CheckResponse(BaseModel):
     deposit_schedule: list[PaymentInstallment] = Field(default_factory=list)
     cash_or_zelle_total_cents: int | None = None
     card_option: CardOption | None = None
-    budget_options: list[BudgetTierTotal] = Field(default_factory=list)
+    budget_options: BudgetOptionsPayload | None = None
     internal_breakdown: list[LineItem] = Field(default_factory=list)
     warnings: list[ReviewFlag] = Field(default_factory=list)
     blocks_approval: bool = False
@@ -83,32 +110,55 @@ def _card_option(fee_cents: int | None, total_cents: int | None) -> CardOption |
     return CardOption(fee_cents=fee_cents, total_cents=total_cents)
 
 
-def budget_totals_for_check(
-    request: QuoteRequest, book: PriceBook, tax_table: TaxTable, data_dir: Path
-) -> list[BudgetTierTotal]:
-    """Three budget totals from supplier tiers, if catalogs are available.
+def _empty_budget_payload() -> BudgetOptionsPayload:
+    return BudgetOptionsPayload(
+        is_ballpark=True,
+        disclaimer=BALLPARK_DISCLAIMER,
+        source_list_dates=[],
+        options=[],
+    )
 
-    Missing or inapplicable catalogs yield an empty list; the main estimate
-    still stands. Supplier unit costs and cost-plus build-ups are omitted.
+
+def budget_payload_for_check(
+    request: QuoteRequest, book: PriceBook, tax_table: TaxTable, data_dir: Path
+) -> BudgetOptionsPayload | None:
+    """Ballpark good / better / best totals from supplier tiers, if any.
+
+    Missing or inapplicable catalogs yield an empty payload. Supplier unit
+    costs, cost-plus build-ups, and price spreads are omitted.
     """
     from stone_estimator.stone.budget import price_budget_options
     from stone_estimator.stone.catalog import load_active_catalogs
 
     catalogs = load_active_catalogs(data_dir, request.tenant_id)
     if not catalogs:
-        return []
+        return _empty_budget_payload()
     try:
         result = price_budget_options(request, book, tax_table, catalogs)
     except PricingConfigError:
-        return []
-    totals: list[BudgetTierTotal] = []
+        return _empty_budget_payload()
+    options: list[BudgetTierTotal] = []
     for option in result.options:
-        totals.append(
+        options.append(
             BudgetTierTotal(
                 tier=option.tier.value,
                 supplier=option.supplier,
                 effective_date=option.effective_date,
                 example_color=option.example_color,
+                color_no=option.color_no,
+                page_number=option.page_number,
+                list_name=option.list_name,
+                source_file=option.source_file,
+                also_available_from=[
+                    AlsoAvailablePublic(
+                        supplier=alt.supplier,
+                        effective_date=alt.effective_date,
+                        page_number=alt.page_number,
+                        list_name=alt.list_name,
+                        printed_name=alt.printed_name,
+                    )
+                    for alt in option.also_available_from
+                ],
                 total_cents=option.quote.total_cents,
                 cash_or_zelle_total_cents=option.quote.total_cents,
                 card_option=_card_option(
@@ -119,27 +169,25 @@ def budget_totals_for_check(
                 flags=list(option.flags),
             )
         )
-    return totals
+    return BudgetOptionsPayload(
+        is_ballpark=result.is_ballpark,
+        disclaimer=result.disclaimer,
+        source_list_dates=result.source_list_dates,
+        options=options,
+    )
 
 
-@router.post("/check", response_model=CheckResponse)
-def check_estimate(
-    request: QuoteRequest, settings: Annotated[Settings, Depends(get_settings)]
+def _from_quote(
+    quote: Quote,
+    *,
+    stage: EstimateStage,
+    budget: BudgetOptionsPayload | None,
+    warnings: list[ReviewFlag],
 ) -> CheckResponse:
-    try:
-        book = load_pricebook(settings.data_dir, request.tenant_id)
-    except PricingConfigError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    try:
-        tax_table = load_tax_table(settings.data_dir)
-        quote = price_quote(request, book, tax_table)
-    except (PricingConfigError, TaxConfigError) as exc:
-        return CheckResponse(valid=False, errors=[str(exc)], tenant_id=request.tenant_id)
-
-    flags = review_quote(quote, book)
     return CheckResponse(
         valid=True,
         tenant_id=quote.tenant_id,
+        stage=stage,
         price_list_id=quote.price_list_id,
         sq_ft=quote.sq_ft,
         material=quote.material_name,
@@ -153,8 +201,84 @@ def check_estimate(
         deposit_schedule=quote.payment_schedule,
         cash_or_zelle_total_cents=quote.total_cents,
         card_option=_card_option(quote.card_fee_cents, quote.card_total_cents),
-        budget_options=budget_totals_for_check(request, book, tax_table, settings.data_dir),
+        budget_options=budget,
         internal_breakdown=quote.internal_breakdown,
-        warnings=flags,
-        blocks_approval=blocks_approval(flags),
+        warnings=warnings,
+        blocks_approval=blocks_approval(warnings),
     )
+
+
+@router.post("/check", response_model=CheckResponse)
+def check_estimate(
+    request: QuoteRequest, settings: Annotated[Settings, Depends(get_settings)]
+) -> CheckResponse:
+    stage = resolve_stage(request)
+    try:
+        book = load_pricebook(settings.data_dir, request.tenant_id)
+    except PricingConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    try:
+        tax_table = load_tax_table(settings.data_dir)
+    except TaxConfigError as exc:
+        return CheckResponse(
+            valid=False, errors=[str(exc)], tenant_id=request.tenant_id, stage=stage
+        )
+
+    warnings: list[ReviewFlag] = []
+    if stage is EstimateStage.PRELIMINARY:
+        warnings.append(
+            ReviewFlag(
+                code="preliminary_estimate",
+                severity="low",
+                message="Ballpark estimate before a drawing or measured takeoff.",
+            )
+        )
+
+    quote: Quote | None = None
+    try:
+        quote = price_quote(request, book, tax_table)
+    except (PricingConfigError, TaxConfigError) as exc:
+        # Preliminary estimates may omit a price-book rate and still return
+        # ballpark budget options. Other pricing errors stay hard failures.
+        soft = stage is EstimateStage.PRELIMINARY and "rate mode needs rate_cents_per_sq_ft" in str(
+            exc
+        )
+        if not soft:
+            return CheckResponse(
+                valid=False, errors=[str(exc)], tenant_id=request.tenant_id, stage=stage
+            )
+        warnings.append(
+            ReviewFlag(
+                code="no_firm_total",
+                severity="low",
+                message=str(exc),
+            )
+        )
+
+    budget: BudgetOptionsPayload | None
+    try:
+        area = job_sq_ft(request)
+    except PricingConfigError as exc:
+        return CheckResponse(
+            valid=False, errors=[str(exc)], tenant_id=request.tenant_id, stage=stage
+        )
+    budget = budget_payload_for_check(request, book, tax_table, settings.data_dir)
+    if stage is EstimateStage.FINAL and (budget is None or not budget.options):
+        budget = None
+    elif stage is EstimateStage.PRELIMINARY and budget is None:
+        budget = _empty_budget_payload()
+
+    if quote is None:
+        return CheckResponse(
+            valid=True,
+            tenant_id=request.tenant_id,
+            stage=stage,
+            sq_ft=float(area),
+            budget_options=budget,
+            warnings=warnings,
+            blocks_approval=blocks_approval(warnings),
+        )
+
+    warnings = list(review_quote(quote, book)) + warnings
+    return _from_quote(quote, stage=stage, budget=budget, warnings=warnings)

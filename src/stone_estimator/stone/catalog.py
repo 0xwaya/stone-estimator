@@ -6,7 +6,9 @@ Parsed supplier costs are tenant data. They live under
 
 from __future__ import annotations
 
+import re
 from datetime import date
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 
@@ -19,8 +21,16 @@ from stone_estimator.pipeline.pricebook import PricingConfigError, tenant_dir
 class PriceUnit(StrEnum):
     PER_SQ_FT = "per_sq_ft"
     PER_SLAB = "per_slab"
+    PER_BUNDLE = "per_bundle"
     PER_PIECE = "per_piece"
     UNSPECIFIED = "unspecified"
+
+
+class UnitConfidence(StrEnum):
+    """Whether a unit (or size) was printed on the list or inferred later."""
+
+    PRINTED = "printed"
+    INFERRED = "inferred"
 
 
 class CatalogKind(StrEnum):
@@ -62,6 +72,37 @@ class SupplierCatalogItem(BaseModel):
     kind: CatalogKind = CatalogKind.MATERIAL
     notes: list[str] = Field(default_factory=list)
     parse_flags: list[str] = Field(default_factory=list)
+    # Normalized name used only to link the same stone across suppliers.
+    # color_name stays exactly as the supplier printed it.
+    match_key: str | None = None
+    page_number: int | None = None
+    unit_confidence: UnitConfidence | None = None
+    slab_area_sq_ft: float | None = Field(
+        default=None,
+        description="Slab area in sq ft when the list prints dimensions or an area",
+    )
+    equivalent_derivation: str | None = Field(
+        default=None,
+        description="How equivalent_cents_per_sq_ft was derived; None if not derived",
+    )
+    comparable_cents_per_sq_ft: int | None = Field(
+        default=None,
+        description=(
+            "Per-sq-ft figure used for tiering after any catalog adjustment; "
+            "not a printed price and never a replacement for price_cents"
+        ),
+    )
+    # Stamped by merge_catalog_items; not present on raw imported catalogs.
+    source_supplier: str | None = None
+    source_effective_date: date | None = None
+    source_updated_date: date | None = None
+    source_file: str | None = None
+    source_list_name: str | None = None
+    source_stale: bool = False
+    source_price_caveat: str | None = None
+    source_price_adjustment_bps: int = 0
+    source_unit_assumed: bool = False
+    alternate_sources: list[str] = Field(default_factory=list)
 
 
 class SupplierCatalog(BaseModel):
@@ -80,7 +121,7 @@ class SupplierCatalog(BaseModel):
     price_adjustment_bps: int = 0
     # e.g. "possibly_understated" when the printed list may lag current pricing.
     price_caveat: str | None = None
-    # Inactive catalogs are kept for comparison and skipped by select_catalog.
+    # Inactive catalogs are kept for comparison and skipped by loaders and merge.
     active: bool = True
 
 
@@ -127,3 +168,66 @@ def load_active_catalogs(data_dir: Path, tenant_id: str) -> list[SupplierCatalog
         if catalog.active:
             catalogs.append(catalog)
     return catalogs
+
+
+# Strip only tags that do not distinguish a color; keep finish/size notes.
+_DROP_TAG = re.compile(r"\(\s*new\s*\)", re.IGNORECASE)
+_SLAB_DIM = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:[xX*×]|by)\s*(\d+(?:\.\d+)?)",
+)
+
+
+def normalize_color_name(name: str) -> str:
+    """Build a match key from a printed color name.
+
+    Drops only a "(new)" tag. Finish and size notes (honed, leathered,
+    super jumbo) stay, so they do not share a key. The stored ``color_name``
+    is never changed by this function.
+    """
+    cleaned = _DROP_TAG.sub(" ", name)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned.casefold()
+
+
+def slab_area_from_size(slab_size: str | None) -> float | None:
+    """Parse a printed slab size like ``127x64 in`` or ``127*64*3CM`` to sq ft."""
+    if not slab_size:
+        return None
+    match = _SLAB_DIM.search(slab_size.replace('"', " ").replace("''", " "))
+    if not match:
+        return None
+    width = Decimal(match.group(1))
+    height = Decimal(match.group(2))
+    # Dimensions on these lists are in inches when a unit is printed, and
+    # also when a 3cm thickness is tacked on after two inch measurements.
+    area = (width * height) / Decimal(144)
+    if area <= 0:
+        return None
+    return float(area)
+
+
+def finalize_item(item: SupplierCatalogItem) -> SupplierCatalogItem:
+    """Fill match_key, unit_confidence, and derived area without renaming."""
+    updates: dict[str, object] = {}
+    if not item.match_key:
+        updates["match_key"] = normalize_color_name(item.color_name)
+    if item.unit_confidence is None:
+        if item.unit is PriceUnit.UNSPECIFIED:
+            updates["unit_confidence"] = UnitConfidence.INFERRED
+        else:
+            updates["unit_confidence"] = UnitConfidence.PRINTED
+    if item.slab_size and item.slab_area_sq_ft is None:
+        area = slab_area_from_size(item.slab_size)
+        if area is not None:
+            updates["slab_area_sq_ft"] = area
+    if item.equivalent_cents_per_sq_ft is not None and not item.equivalent_derivation:
+        updates["equivalent_derivation"] = (
+            "per_slab_divided_by_printed_slab_area (inch sides / 144)"
+        )
+    if not updates:
+        return item
+    return item.model_copy(update=updates)
+
+
+def finalize_catalog(catalog: SupplierCatalog) -> SupplierCatalog:
+    return catalog.model_copy(update={"items": [finalize_item(i) for i in catalog.items]})
