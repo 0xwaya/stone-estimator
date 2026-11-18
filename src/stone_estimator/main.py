@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from stone_estimator import __version__
 from stone_estimator.api.estimate import router as estimate_router
+from stone_estimator.api.quotes import router as quotes_router
 from stone_estimator.config import get_settings
 from stone_estimator.db.deps import get_db
 from stone_estimator.db.session import dispose_engine
@@ -26,8 +27,8 @@ async def _lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title=settings.app_name, version=__version__, lifespan=_lifespan)
-    # Database routes depend on get_db. It binds app.tenant_id for that request.
-    # /health and /v1/estimate/check do not open a session.
+    # Quote routes depend on require_api_key, which binds app.tenant_id from the
+    # key. /health and /v1/estimate/check do not open a session.
     app.state.get_db = get_db
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
@@ -35,7 +36,8 @@ def create_app() -> FastAPI:
         return HealthResponse(status="ok", version=__version__)
 
     app.include_router(estimate_router)
-    # TODO: intake, quotes (save/approve) and PDF routes.
+    app.include_router(quotes_router)
+    # TODO: intake route.
     return app
 
 

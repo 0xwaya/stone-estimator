@@ -42,6 +42,29 @@ def test_branding_comes_only_from_the_profile(approved_quote) -> None:
     assert "Example Countertops" not in a
 
 
+def test_markup_in_user_text_is_escaped(example_book: PriceBook, tax_table: TaxTable) -> None:
+    quote = price_quote(
+        make_request(
+            customer={"name": "Smith & Sons", "company": "A < B"},
+            project_name="Kitchen <nook>",
+            project_address="1 A & B St",
+            custom_items=[
+                {"description": "Edge <bevel> & polish", "qty": 1, "unit_price_cents": 100}
+            ],
+        ),
+        example_book,
+        tax_table,
+    ).model_copy(update={"approved": True, "quote_number": "1001"})
+    pdf = render_quote_pdf(quote, BrandProfile(company_name="Zephyr & Co"))
+    text = _text(pdf)
+    assert "Smith & Sons" in text
+    assert "A < B" in text
+    assert "Kitchen <nook>" in text
+    assert "1 A & B St" in text
+    assert "Edge <bevel> & polish" in text
+    assert "Zephyr & Co" in text
+
+
 def test_refuses_unapproved_quote(approved_quote) -> None:
     draft = approved_quote.model_copy(update={"approved": False})
     with pytest.raises(RenderError):

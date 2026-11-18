@@ -8,7 +8,7 @@ Estimating and quoting for stone and countertop contractors. A job goes in (cust
 
 Built with **Python 3.12+ and FastAPI** (a Next.js app was considered and dropped).
 
-Status (Nov 17, 2026): prototype. Pricing engine (rate and cost-plus, integer cents), tax treatment, deposit terms, Corian rule, quote PDF render, tenant-scoped database and `POST /v1/estimate/check` are implemented and tested; past quotes are reproduced to the cent. Intake, saving/approving quotes, auth and deployment are next.
+Status (Nov 18, 2026): prototype. Pricing engine (rate and cost-plus, integer cents), tax treatment, deposit terms, Corian rule, quote PDF render, tenant-scoped database, per-tenant API keys, and the quote save/approve/PDF routes are implemented and tested; past quotes are reproduced to the cent. Intake and deployment are next. `POST /v1/estimate/check` still prices without saving and without an API key.
 
 > **Tax logic: CPA must confirm before it ships. Not tax or legal advice.** See [docs/production-plan.md#sales-tax](docs/production-plan.md#sales-tax).
 
@@ -38,8 +38,21 @@ uvicorn stone_estimator.main:app --reload
 
 Then open http://127.0.0.1:8000/docs. Endpoints:
 
-- `GET /health`
-- `POST /v1/estimate/check`: validates and prices an estimate request without saving it. Returns priced line items, deposit schedule, tax treatment with the CPA note, cash/Zelle and card totals, and warnings (for example a Corian spec quoted as Carrara-look quartz).
+- `GET /health` (public)
+- `POST /v1/estimate/check`: validates and prices an estimate request without saving it and without an API key. Returns priced line items, deposit schedule, tax treatment with the CPA note, cash/Zelle and card totals, and warnings (for example a Corian spec quoted as Carrara-look quartz).
+- `POST /v1/quotes`: same JSON body as the check endpoint. Prices it again and stores a draft. The row keeps the price-list id and the inputs, so a later PDF is the saved quote, not a new price.
+- `GET /v1/quotes` and `GET /v1/quotes/{id}`: the tenant's quotes.
+- `POST /v1/quotes/{id}/approve`: human approval. A high-severity review flag refuses it.
+- `GET /v1/quotes/{id}/pdf`: an approved quote. `?draft=true` returns a watermarked draft instead.
+
+Quote routes require `X-API-Key`. Create a key (the tenant row must already exist) and copy the one line it prints; it is not stored and is not shown again:
+
+```bash
+python -m stone_estimator.keys create --tenant example --name "estimator laptop"
+python -m stone_estimator.keys revoke --tenant example --key-id 1
+```
+
+A key looks like `sek.<tenant_id>.<secret>`. Send it as `X-API-Key`. A missing, wrong, or revoked key is `401`. Another tenant's quote is `404`.
 
 Example (fake `example` tenant):
 
@@ -74,6 +87,8 @@ ruff format --check .
 ├── src/stone_estimator/
 │   ├── main.py, config.py
 │   ├── api/estimate.py             # POST /v1/estimate/check
+│   ├── api/quotes.py               # save, list, get, approve, PDF
+│   ├── keys.py                     # hashed tenant API keys; python -m stone_estimator.keys
 │   ├── db/                         # SQLAlchemy models, session, tenant-scoped repository
 │   └── pipeline/                   # models, materials, terms, pricebook, pricing, tax,
 │                                   # review, render, intake (stub)

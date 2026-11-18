@@ -25,8 +25,9 @@ down_revision: str | Sequence[str] | None = "3e3bb823c292"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# Keep this tuple in sync with tenant_scoped_table_names(). Tests fail when a
-# tenant-scoped table is added without a policy.
+# Tables that existed when this migration was written. A later tenant-scoped
+# table adds its own policy in a later revision. Tests fail when a tenant-scoped
+# table is not named beside FORCE ROW LEVEL SECURITY in some revision.
 TENANT_SCOPED_TABLES = ("customers", "quotes")
 REGISTRY_TABLE = "tenants"
 POLICY = "tenant_isolation"

@@ -75,12 +75,19 @@ def test_request_session_is_tenant_bound(tmp_path, monkeypatch) -> None:
 
 
 def test_rls_migration_names_every_tenant_table() -> None:
-    versions = list((REPO_ROOT / "migrations" / "versions").glob("*postgres_row_level_security.py"))
-    assert len(versions) == 1
-    source = versions[0].read_text()
-    assert "FORCE ROW LEVEL SECURITY" in source
-    assert "app.tenant_id" in source
-    assert "NOBYPASSRLS" in source
+    versions = sorted((REPO_ROOT / "migrations" / "versions").glob("*.py"))
+    assert versions
+    by_name = {path.name: path.read_text(encoding="utf-8") for path in versions}
+    original = next(text for name, text in by_name.items() if "postgres_row_level_security" in name)
+    assert "FORCE ROW LEVEL SECURITY" in original
+    assert "app.tenant_id" in original
+    assert "NOBYPASSRLS" in original
+    assert "customers" in original and "quotes" in original
+    later = next(text for name, text in by_name.items() if "api_keys" in name)
+    assert "api_keys" in later
+    assert "FORCE ROW LEVEL SECURITY" in later
+    assert "app.tenant_id" in later
+    covered = "\n".join(by_name.values())
     for name in tenant_scoped_table_names():
-        assert name in source
-    assert tenant_scoped_table_names() == ("customers", "quotes")
+        assert name in covered
+    assert set(tenant_scoped_table_names()) == {"api_keys", "customers", "quotes"}
