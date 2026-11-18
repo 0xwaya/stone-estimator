@@ -18,7 +18,7 @@ import sys
 from datetime import UTC, datetime
 
 from sqlalchemy import select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from stone_estimator.db.models import ApiKeyRow, Tenant
@@ -78,6 +78,37 @@ def issue_api_key(session: Session, tenant_id: str, name: str) -> tuple[ApiKeyRo
     session.add(row)
     session.flush()
     return row, raw
+
+
+def remember_configured_key(session: Session, raw: str) -> None:
+    """Store the hash of an environment key when that hash is not already stored.
+
+    The plaintext is not written. A revoked row with the same hash stays revoked.
+    """
+    from stone_estimator.db.repository import create_tenant
+
+    tenant_id = parse_api_key(raw)
+    if tenant_id is None:
+        return
+    if session.get(Tenant, tenant_id) is None:
+        create_tenant(session, tenant_id, tenant_id)
+    digest = hash_api_key(raw)
+    if session.scalar(select(ApiKeyRow).where(ApiKeyRow.key_hash == digest)) is not None:
+        return
+    secret = raw.split(".", 2)[2]
+    session.add(
+        ApiKeyRow(
+            tenant_id=tenant_id,
+            name="configured",
+            key_hash=digest,
+            key_prefix=secret[:_PREFIX_LEN],
+        )
+    )
+    try:
+        with session.begin_nested():
+            session.flush()
+    except IntegrityError:
+        return
 
 
 def find_active_key(session: Session, raw: str) -> ApiKeyRow | None:

@@ -22,7 +22,7 @@ from stone_estimator.db import (
 )
 from stone_estimator.db.models import ApiKeyRow
 from stone_estimator.db.session import get_session_factory
-from stone_estimator.keys import hash_api_key, issue_api_key, revoke_api_key
+from stone_estimator.keys import generate_api_key, hash_api_key, issue_api_key, revoke_api_key
 from stone_estimator.main import create_app
 from stone_estimator.pipeline.render import money
 from tests.conftest import DATA_DIR
@@ -154,6 +154,25 @@ def test_bad_and_revoked_keys_are_401(world: World) -> None:
     assert revoked.status_code == 401
     assert revoked.json()["detail"] == "invalid API key"
     assert raw not in revoked.text
+
+
+def test_configured_env_key_is_accepted_without_printing_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = generate_api_key("tenant-a")
+    monkeypatch.setenv("STONE_ESTIMATOR_API_KEY", raw)
+    get_settings.cache_clear()
+    listed = world.client.get("/v1/quotes", headers=_auth(raw))
+    assert listed.status_code == 200
+    assert raw not in listed.text
+    factory = get_session_factory()
+    with open_tenant_session(factory, "tenant-a") as session:
+        row = session.scalar(select(ApiKeyRow).where(ApiKeyRow.key_hash == hash_api_key(raw)))
+        assert row is not None
+        assert row.key_hash != raw
+        assert raw not in row.key_prefix
+    other = world.client.get("/v1/quotes", headers=_auth(generate_api_key("tenant-a")))
+    assert other.status_code == 401
 
 
 def test_saved_total_matches_check_and_keeps_inputs(world: World) -> None:
