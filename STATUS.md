@@ -14,7 +14,7 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 | WS4 | Platform: tenants, persistence, auth, API | `feat/quote-lifecycle` | 0xwaya Bot | ready for review | | Nov 18, 2026 | API keys hashed with sha256 and shown once. Quote save, list, get, approve, and PDF. `/health` and `/v1/estimate/check` stay session-free. Dockerfile still open |
 | WS5 | Tests and CI | `feat/ci` | | open | | | Suite green locally (ruff + pytest); CI workflow unchanged |
 | WS6 | Postgres tenant isolation | `feat/postgres-rls` | 0xwaya Bot | done | | Nov 17, 2026 | FORCE RLS on tenant-scoped tables, non-owner role `stone_estimator_app`, per-transaction `app.tenant_id`. Postgres tests skip without a server. docker-compose and CI service added |
-| WS7 | Supplier sourcing | `feat/supplier-sourcing` | 0xwaya Bot | in progress | | Nov 18, 2026 | Good/better/best budget options from supplier price books. Stone-only code lives in `src/stone_estimator/stone/`. Supplier costs stay outside the repo. Drawings and layout input are deferred. |
+| WS7 | Supplier sourcing | `feat/supplier-sourcing` | 0xwaya Bot | in progress | | Nov 18, 2026 | Adapters for Mont, Daltile, Stone Mart, Quartz America, and C&E Granite. Good/better/best budget options through cost-plus. Tests use synthetic fixtures. Parsed costs stay in `STONE_ESTIMATOR_DATA_DIR`. Blanco fixtures and a sourcing API are still open. Drawings are deferred. |
 
 ## Product direction (Edward, Nov 18, 2026)
 
@@ -27,6 +27,7 @@ Two products on one shared engine, not two codebases. The shared core is tenants
 
 - Quote lifecycle API and per-tenant API keys (`feat/quote-lifecycle`): `POST/GET /v1/quotes`, approve, PDF, sha256 keys, Alembic migration with forced RLS on `api_keys`.
 - Urban Stone card fee set to 3% (300 bps) and deposit rules recorded in that tenant's price book (10 sq ft or less is lump sum; repeat customers 50/50; new contractors or larger jobs 60/40). The large-job cutoff and a new-vs-repeat field on the quote are still open. Commit `7a40480` on `scaffold/fastapi`, not pushed.
+- Supplier sourcing started on `feat/supplier-sourcing` (local, not pushed): stone module, five slab-list adapters, three-option budgets, tests on synthetic fixtures. Real catalogs live only under the private data directory.
 
 ## Done on Nov 17, 2026
 
@@ -37,7 +38,7 @@ Two products on one shared engine, not two codebases. The shared core is tenants
 
 ## Waiting on Edward
 
-Large-job (60/40) size or dollar cutoff · new-vs-repeat customer field on the quote · Chevron category and price · marble band · branding kit location · CPA review · county coverage · deploy target · 2026 Mont (or other) supplier lists when available.
+Large-job (60/40) size or dollar cutoff · new-vs-repeat customer field on the quote · Chevron category and price · marble band · branding kit location · CPA review · county coverage · deploy target · which C&E Granite November 2025 list is current (two versions differ; the non-copy file is the active import for now) · whether to apply a C&E price adjustment (left at 0; flagged as possibly understated).
 
 ## Contract changes
 

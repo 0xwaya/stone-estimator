@@ -1,0 +1,18 @@
+EXAMPLE DALTILE-STYLE LIST — MADE-UP PRICES FOR TESTS ONLY
+              Price Class: CTF
+         Effective: March 16, 2026
+
+Natrural Stones - Granite | Marble | Quartzite | Soapstone
+   Product Type   Color No        Color Description           Finish      2cm      3cm
+
+      Granite       G001          Example Dark                  Dual     $10.00   $14.00
+      Granite       G002          Example Light               Polished            $18.00
+    Soapstone       S001          Example Soap                 Honed        -       $22.00
+                       **Please Call for 2cm Pricing and availability
+
+ONE Quartz Surfaces | PUREVANA Mineral Surfaces
+  Product Type Color No       Color Description           Finish       Size      Grp   1.6cm   2cm      3cm
+
+  One Quartz    OQ01      Example Beige                    Polished   136" x 79"    0    $7.00    $9.00   $12.00
+  One Quartz    OQ02      Example Grey                     Polished   136" x 79"    3            $16.00   $18.00
+  One Quartz    OQ02      Example Grey                     Polished   136" x 79"    3            $16.00   $18.00

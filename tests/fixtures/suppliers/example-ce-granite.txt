@@ -1,0 +1,9 @@
+                                                     C&E Granite
+EXAMPLE C&E GRANITE SHEET — MADE-UP PRICES FOR TESTS ONLY
+ ITEM      NAME             SQ.FT        PRICE          ITEM    NAME              SQ.FT               PRICE
+                   JUMBO SIZE                           SUPER JUMBO SIZE
+             SIZE ：127*64*3CM (56SF)                    SIZE：139*80*3CM （77.22SF）
+CT9305 Example Providence (new)  18         1,000       CT4100 Example Smithtown        12                 900
+*PT 21 Example Miami             20         1,120       CT3305 Example Orlando         9.71          750
+            SIZE：126*63*3CM (55.1SF)
+PT10 Example Concord (new)     23.59        1,300

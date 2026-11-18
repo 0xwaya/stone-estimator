@@ -1,0 +1,26 @@
+EXAMPLE SUPPLIER LIST — MADE-UP PRICES FOR TESTS ONLY
+November 2025
+
+                                  Material:                           Last
+Category                                        2cm      3cm
+                                  GRANITE                            Column
+
+   A       2CM EXAMPLE BLACK                   $11.00      -             -
+   A       3CM EXAMPLE BLACK                      -      $13.00       $12.50
+   M       3CM EXAMPLE MID                        -      $25.00       $24.00
+   Z       3CM EXAMPLE GOLD                       -      $40.00       $39.00
+
+                                  Material:                           Last
+Category                                        2cm      3cm
+                                 QUARTZITE                           Column
+
+   B       3CM EXAMPLE QUARTZITE                  -      $20.00       $19.50
+
+                     Material:
+Category      ENGINEERED QUARTZ                           3cm          Size
+                 (Basic Series)
+   C            3CM EXAMPLE WHITE                        $16.00         ***           126 X 63
+
+              Porcelain Panels                                         per Sq.ft.
+
+6MM EXAMPLE PANEL                                    RANDOM              $12.00           $7.50        1
