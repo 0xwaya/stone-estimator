@@ -1,6 +1,6 @@
-                                                     C&E Granite
-EXAMPLE C&E GRANITE SHEET — MADE-UP PRICES FOR TESTS ONLY
-Copy of C&E Price List November 2025
+                                                     CitiQuartz
+EXAMPLE CITIQUARTZ SHEET — MADE-UP PRICES FOR TESTS ONLY
+Copy of CitiQuartz Price List November 2025
  ITEM      NAME             SQ.FT        PRICE          ITEM    NAME              SQ.FT               PRICE
                    JUMBO SIZE                           SUPER JUMBO SIZE
              SIZE ：127*64*3CM (56SF)                    SIZE：139*80*3CM （77.22SF）

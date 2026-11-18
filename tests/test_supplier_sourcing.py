@@ -18,7 +18,7 @@ from stone_estimator.stone.budget import (
 )
 from stone_estimator.stone.catalog import PriceUnit
 from stone_estimator.stone.suppliers import parse_source
-from stone_estimator.stone.suppliers.ce_granite import diff_catalogs
+from stone_estimator.stone.suppliers.citiquartz import diff_catalogs
 from stone_estimator.stone.suppliers.quartz_america import equivalent_cents_per_sq_ft
 from stone_estimator.stone.suppliers.stone_mart import overlap_report
 from stone_estimator.stone.textio import normalize_pdf_text
@@ -273,9 +273,9 @@ def test_zero_width_spaces_are_stripped() -> None:
     assert normalize_pdf_text("A\u200bB") == "AB"
 
 
-def test_ce_granite_parses_two_columns_and_tags() -> None:
-    catalog = _parse("ce_granite", "example-ce-granite.txt")
-    assert catalog.supplier == "C&E Granite"
+def test_citiquartz_parses_two_columns_and_tags() -> None:
+    catalog = _parse("citiquartz", "example-citiquartz.txt")
+    assert catalog.supplier == "CitiQuartz"
     assert catalog.effective_date == date(2025, 11, 1)
     assert catalog.price_caveat == "possibly_understated"
     assert catalog.price_adjustment_bps == 0
@@ -309,9 +309,9 @@ def test_ce_granite_parses_two_columns_and_tags() -> None:
     assert concord.price_cents == 2359
 
 
-def test_ce_granite_diff_and_inactive_copy(example_book: PriceBook, tax_table: TaxTable) -> None:
-    current = _parse("ce_granite", "example-ce-granite.txt")
-    other = _parse("ce_granite", "example-ce-granite-copy.txt")
+def test_citiquartz_diff_and_inactive_copy(example_book: PriceBook, tax_table: TaxTable) -> None:
+    current = _parse("citiquartz", "example-citiquartz.txt")
+    other = _parse("citiquartz", "example-citiquartz-copy.txt")
     assert other.list_name.startswith("Copy of")
     report = diff_catalogs(current, other)
     assert report["changed_count"] == 2  # Providence and Smithtown
@@ -332,10 +332,10 @@ def test_ce_granite_diff_and_inactive_copy(example_book: PriceBook, tax_table: T
     assert chosen.active is True
 
 
-def test_ce_granite_caveat_and_zero_adjustment(
+def test_citiquartz_caveat_and_zero_adjustment(
     example_book: PriceBook, tax_table: TaxTable
 ) -> None:
-    catalog = _parse("ce_granite", "example-ce-granite.txt")
+    catalog = _parse("citiquartz", "example-citiquartz.txt")
     result = price_budget_options(
         make_request(
             material_category="quartz",
@@ -361,7 +361,7 @@ def test_ce_granite_caveat_and_zero_adjustment(
 def test_price_adjustment_bps_applied_at_budget_time(
     example_book: PriceBook, tax_table: TaxTable
 ) -> None:
-    catalog = _parse("ce_granite", "example-ce-granite.txt")
+    catalog = _parse("citiquartz", "example-citiquartz.txt")
     catalog = catalog.model_copy(update={"price_adjustment_bps": 500})
     request = make_request(
         material_category="quartz",

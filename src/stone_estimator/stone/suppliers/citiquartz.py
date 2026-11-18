@@ -1,4 +1,4 @@
-"""C&E Granite (CitiQuartz) November 2025 price list adapter.
+"""CitiQuartz November 2025 price list adapter.
 
 The sheet is one page, two columns. Each row is ITEM, NAME, SQ.FT, PRICE.
 SQ.FT is dollars per square foot; PRICE is dollars per slab. Leading ``*``
@@ -18,7 +18,7 @@ from stone_estimator.stone.catalog import (
 )
 from stone_estimator.stone.textio import dollars_to_cents, normalize_thickness
 
-SUPPLIER = "C&E Granite"
+SUPPLIER = "CitiQuartz"
 BRAND = "CitiQuartz"
 EFFECTIVE_DATE = date(2025, 11, 1)
 PRICE_CAVEAT = "possibly_understated"
@@ -209,11 +209,11 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
             # item, finditer should already have consumed it. Flag otherwise.
             if not _ITEM.search(raw):
                 skipped += 1
-                warnings.append(f"unparsed C&E row: {probe[:80]}")
+                warnings.append(f"unparsed CitiQuartz row: {probe[:80]}")
 
-    list_name = "C&E Price List November 2025"
+    list_name = "CitiQuartz Price List November 2025"
     if re.search(r"\bcopy\b", source_file, re.I):
-        list_name = "Copy of C&E Price List November 2025"
+        list_name = "Copy of CitiQuartz Price List November 2025"
 
     return SupplierCatalog(
         supplier=SUPPLIER,
@@ -236,7 +236,7 @@ def item_key(item: SupplierCatalogItem) -> tuple[str, str]:
 
 
 def diff_catalogs(current: SupplierCatalog, other: SupplierCatalog) -> dict:
-    """Compare two C&E lists (or any catalogs that share item_key).
+    """Compare two CitiQuartz lists (or any catalogs that share item_key).
 
     ``added`` are in current but not other; ``removed`` are in other but not
     current; ``changed_prices`` share a key but differ in SQ.FT or slab price.

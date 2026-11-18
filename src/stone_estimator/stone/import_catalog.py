@@ -34,8 +34,8 @@ def _default_catalog_id(adapter: str, list_kind: str | None, catalog: object) ->
         return f"stone-mart-{kind}-{stamp}"
     if adapter == "blanco":
         return f"blanco-{stamp}"
-    if adapter == "ce_granite":
-        return f"ce-granite-{stamp}"
+    if adapter == "citiquartz":
+        return f"citiquartz-{stamp}"
     return f"{adapter}-{stamp}"
 
 
@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--adapter",
         required=True,
-        help="mont, daltile, stone_mart, quartz_america, ce_granite, or blanco",
+        help="mont, daltile, stone_mart, quartz_america, citiquartz, or blanco",
     )
     parser.add_argument("--source", required=True, type=Path, help="PDF or text extract")
     parser.add_argument("--tenant", required=True, help="Tenant id, e.g. t001")

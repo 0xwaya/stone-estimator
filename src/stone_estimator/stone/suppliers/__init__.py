@@ -14,7 +14,7 @@ Adapter = Callable[[str, str], SupplierCatalog]
 def _load_adapters() -> dict[str, Adapter]:
     # Imported lazily so a missing adapter file doesn't break the package.
     from stone_estimator.stone.suppliers import (
-        ce_granite,
+        citiquartz,
         daltile,
         mont,
         quartz_america,
@@ -26,7 +26,7 @@ def _load_adapters() -> dict[str, Adapter]:
         "daltile": daltile.parse_text,
         "stone_mart": stone_mart.parse_text,
         "quartz_america": quartz_america.parse_text,
-        "ce_granite": ce_granite.parse_text,
+        "citiquartz": citiquartz.parse_text,
     }
 
 
