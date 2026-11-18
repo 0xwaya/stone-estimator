@@ -205,3 +205,39 @@ def test_taxable_sale_without_county_fails_closed(
 ) -> None:
     with pytest.raises(TaxConfigError):
         price_quote(make_request(sale_type="material_only"), example_book, tax_table)
+
+
+def test_new_contractor_gets_sixty_forty(t001_book: PriceBook, tax_table: TaxTable) -> None:
+    q = price_quote(
+        make_request(
+            tenant_id="t001",
+            sq_ft_override=40,
+            customer_type="contractor",
+            customer_relationship="new",
+            rate_cents_per_sq_ft=6500,
+        ),
+        t001_book,
+        tax_table,
+    )
+    assert q.terms_kind is TermsKind.SIXTY_FORTY
+    assert "large_job_cutoff_unset" not in {f.code for f in q.flags}
+
+
+def test_repeat_customer_flags_unset_large_job_cutoff(
+    t001_book: PriceBook, tax_table: TaxTable
+) -> None:
+    assert t001_book.terms.large_job_min_sq_ft is None
+    q = price_quote(
+        make_request(
+            tenant_id="t001",
+            sq_ft_override=40,
+            customer_type="homeowner",
+            customer_relationship="repeat",
+            rate_cents_per_sq_ft=6500,
+        ),
+        t001_book,
+        tax_table,
+    )
+    assert q.terms_kind is TermsKind.FIFTY_FIFTY
+    flag = next(f for f in q.flags if f.code == "large_job_cutoff_unset")
+    assert flag.message == "needs_review: large-job cutoff unset"

@@ -88,7 +88,7 @@ GET  /v1/quotes/{id}/pdf -> pipeline/render.py render_quote_pdf(quote, brand) ->
 | Render | `src/stone_estimator/pipeline/render.py` (ReportLab) | Prototype done |
 | Persistence | `src/stone_estimator/db/`, `migrations/` | Prototype done. SQLite for dev and unit tests; Postgres row-level security on tenant-scoped tables |
 | App and config | `src/stone_estimator/main.py`, `api/estimate.py`, `api/quotes.py`, `keys.py`, `config.py` | `GET /health` (public). `POST /v1/estimate/check` (no session). Quote routes require `X-API-Key` |
-| Stone product (sourcing) | `src/stone_estimator/stone/` | In progress (WS7). Supplier catalog schema, importers, tier assignment, three-option budgets. No API yet; do not extend `/v1/estimate/check` until the contract is settled |
+| Stone product (sourcing) | `src/stone_estimator/stone/` | In progress (WS7). Supplier catalog schema, importers, tier assignment, three-option budgets. `POST /v1/estimate/check` returns `budget_options` (good / better / best totals) when catalogs are present; supplier unit costs are omitted |
 
 ### Database
 
@@ -113,9 +113,13 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 
 ### 4.1 Deposit and payment schedule (implemented in `pipeline/terms.py`)
 
-- Default template: 50/50 (`Deposit` 50%, `Balance due after installation` 50%).
-- Lump sum (100% on completion of installation) for jobs of **10 sq ft or less** (`terms.small_job_max_sq_ft: 10` in the tenant price book). 60/40 (`Deposit to schedule fabrication` 60%, balance 40%) for large jobs; the large-job threshold is **TBD** (`large_job_min_sq_ft` / `large_job_min_cents`, both `null`).
-- `select_terms_for_job(sq_ft, total_cents, ...)` picks the template; `select_terms(total_cents, ...)` remains for dollar thresholds. When a threshold is `None`, that rule is off and 50/50 applies. A job can force a template with `terms_override`.
+- These terms apply to every quote (Edward, Nov 18, 2026):
+  - Lump sum (100% on completion of installation) for jobs of **10 sq ft or less** (`terms.small_job_max_sq_ft: 10`).
+  - 50/50 (`Deposit` 50%, `Balance due after installation` 50%) for a **repeat customer**.
+  - 60/40 (`Deposit to schedule fabrication` 60%, balance 40%) for a **new contractor** or a **larger job**.
+- New vs repeat is `QuoteRequest.customer_relationship` (`new` / `repeat`). `customer_type` (`homeowner` / `contractor` / `business`) is the contractor flag and is also used for tax. If relationship is omitted, terms stay 50/50 (after the lump-sum rule) so past quotes do not change, and `customer_relationship_unset` is raised.
+- The large-job cutoff stays **unset** (`large_job_min_sq_ft` / `large_job_min_cents` are `null`). When that cutoff could change 50/50 vs 60/40, the engine raises `large_job_cutoff_unset` with the message `needs_review: large-job cutoff unset`. New contractors are already 60/40, so the flag is not raised for them. Lump-sum jobs are also skipped.
+- `select_terms_for_job(sq_ft, total_cents, ..., customer_relationship=, is_contractor=)` picks the template; `select_terms(total_cents, ...)` remains for dollar-only thresholds. A job can force a template with `terms_override`.
 - `payment_schedule(total_cents, template)`: each installment except the last is `total * pct / 100` rounded half up; the last (balance) absorbs the remainder so the schedule sums exactly to the total.
 - ORC 4722: Ohio residential contracts over $25,000 may take at most a 10% deposit (or up to 75% of special-order items). The engine raises `deposit_cap_orc_4722` (high) when a schedule exceeds it.
 
@@ -170,9 +174,9 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 | Pricing data | Imported Nov 17, 2026 into `data/tenants/t001/pricebook.yaml` from Stone Bot's price lists (`/workspace/urbanstone/pricing/final/Urban-Stone-Contractor-Price-List-2026.pdf`, `/workspace/urbanstone/pricing/urban-stone-contractor-price-list.pdf`, `/workspace/urbanstone/quotes/template/README.md`, `quote-log.md`). `confirmed_by_owner: false` until Edward confirms. |
 | Chevron | Category and price unknown. No price-book entry, so pricing a Chevron job raises `PricingConfigError`. |
 | Marble band | No band on the price list; marble prices but flags `price_band_missing`. |
-| Large-job threshold (60/40) | `null` (TBD). Small jobs (10 sq ft or less) are settled. |
+| Large-job threshold (60/40) | `null` (TBD). Small jobs (10 sq ft or less) are settled. Quotes that could go either way carry `needs_review: large-job cutoff unset`. |
 | Card fee rate | Urban Stone: 300 bps (3%), set Nov 18, 2026. Max 3%, credit cards only. |
-| New vs repeat customer | Deposit rule is 50/50 for a repeat customer and 60/40 for a new contractor or a larger job. The quote has no new-vs-repeat field yet, so the engine cannot apply this automatically. |
+| New vs repeat customer | Done. `QuoteRequest.customer_relationship` is `new` or `repeat`; `customer_type` is the contractor flag. Deposit logic uses both. |
 | Supplier sourcing | Import supplier price books into `STONE_ESTIMATOR_DATA_DIR` (never the repo). Confirm the unit printed (or not printed) on each list before treating a figure as per sq ft or per slab. Prefer a newer list when two suppliers cover the same material. |
 | CPA review | Tax treatment, dual-role election, and the past quote that showed a tax line. Then set `CPA_CONFIRMED = True` with the review date here. |
 | Ohio county rates | `data/tax/rates.yaml` has five counties (Q4 2026). Decide coverage and a quarterly update owner. |
@@ -192,7 +196,7 @@ Each workstream owns its paths, works on its branch, and codes against the contr
 | WS3 | PDF render | `feat/render` | `pipeline/render.py`, `src/stone_estimator/templates/`, `tests/test_render.py` | `render_quote_pdf(quote, brand) -> bytes`; refuses unapproved quotes (`RenderError`) |
 | WS4 | Platform: tenants, persistence, auth, API wiring | `feat/platform` | `config.py`, `main.py`, `src/stone_estimator/tenants.py`, `src/stone_estimator/db/`, `src/stone_estimator/api/quotes.py`, `src/stone_estimator/keys.py`, `Dockerfile`, `tests/test_api*.py` | `TenantConfig` (brand, terms thresholds, card_fee_rate, tax_rates, default_state, overrides); API-key auth per tenant (`X-API-Key`); quote storage with frozen snapshot; `POST /v1/quotes`, `GET /v1/quotes`, `GET /v1/quotes/{id}`, `POST /v1/quotes/{id}/approve`, `GET /v1/quotes/{id}/pdf`. Quote save/approve/PDF and API keys are on `feat/quote-lifecycle`. Dockerfile is still open |
 | WS5 | Tests and CI | `feat/ci` | `.github/workflows/ci.yml`, `tests/conftest.py`, `tests/fixtures/`, `tests/test_golden.py` | Shared fixtures (fake tenant, fake price book with test values), golden-quote harness that reads a private fixture path from an env var and skips when absent |
-| WS7 | Supplier sourcing | `feat/supplier-sourcing` | `src/stone_estimator/stone/`, `tests/test_supplier_sourcing.py`, `tests/fixtures/suppliers/` | `SupplierCatalog` schema; supplier adapters; `assign_tiers`; `price_budget_options(request, book, tax_table, catalogs) -> BudgetOptions`. Tests use synthetic fixtures only. Parsed supplier costs are never in the repo |
+| WS7 | Supplier sourcing | `feat/supplier-sourcing` | `src/stone_estimator/stone/`, `tests/test_supplier_sourcing.py`, `tests/fixtures/suppliers/`, `src/stone_estimator/api/estimate.py` | `SupplierCatalog` schema; supplier adapters; `assign_tiers`; `price_budget_options(...)`; `POST /v1/estimate/check` returns three budget totals. Tests use synthetic fixtures only. Parsed supplier costs are never in the repo |
 
 Until WS4 lands, other workstreams build `TenantConfig` and `PriceBook` instances directly in tests.
 

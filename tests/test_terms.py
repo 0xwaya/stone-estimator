@@ -1,5 +1,6 @@
 import pytest
 
+from stone_estimator.pipeline.models import CustomerRelationship
 from stone_estimator.pipeline.terms import (
     FIFTY_FIFTY,
     LUMP_SUM,
@@ -8,6 +9,8 @@ from stone_estimator.pipeline.terms import (
     TermsTemplate,
     payment_schedule,
     select_terms,
+    select_terms_for_job,
+    terms_flags_for_job,
 )
 
 
@@ -65,3 +68,90 @@ def test_select_terms_thresholds() -> None:
     assert select_terms(100_001, small, large) is FIFTY_FIFTY
     assert select_terms(999_999, small, large) is FIFTY_FIFTY
     assert select_terms(1_000_000, small, large) is SIXTY_FORTY
+
+
+def test_select_terms_for_job_lump_sum_at_or_under_ten() -> None:
+    assert (
+        select_terms_for_job(
+            10,
+            80_000,
+            small_job_max_sq_ft=10,
+            customer_relationship=CustomerRelationship.NEW,
+            is_contractor=True,
+        )
+        is LUMP_SUM
+    )
+    assert select_terms_for_job(10.0, 80_000, small_job_max_sq_ft=10) is LUMP_SUM
+    assert select_terms_for_job(11, 80_000, small_job_max_sq_ft=10) is FIFTY_FIFTY
+
+
+def test_new_contractor_is_sixty_forty() -> None:
+    assert (
+        select_terms_for_job(
+            40,
+            200_000,
+            small_job_max_sq_ft=10,
+            customer_relationship=CustomerRelationship.NEW,
+            is_contractor=True,
+        )
+        is SIXTY_FORTY
+    )
+
+
+def test_repeat_customer_is_fifty_fifty_when_cutoff_unset() -> None:
+    assert (
+        select_terms_for_job(
+            40,
+            200_000,
+            small_job_max_sq_ft=10,
+            customer_relationship=CustomerRelationship.REPEAT,
+            is_contractor=False,
+        )
+        is FIFTY_FIFTY
+    )
+
+
+def test_repeat_customer_large_job_is_sixty_forty() -> None:
+    assert (
+        select_terms_for_job(
+            120,
+            200_000,
+            small_job_max_sq_ft=10,
+            large_job_min_sq_ft=100,
+            customer_relationship=CustomerRelationship.REPEAT,
+            is_contractor=False,
+        )
+        is SIXTY_FORTY
+    )
+
+
+def test_unset_relationship_defaults_to_fifty_fifty() -> None:
+    assert (
+        select_terms_for_job(40, 200_000, small_job_max_sq_ft=10, is_contractor=True) is FIFTY_FIFTY
+    )
+
+
+def test_large_job_cutoff_unset_flag_when_it_matters() -> None:
+    flags = terms_flags_for_job(
+        40,
+        200_000,
+        small_job_max_sq_ft=10,
+        customer_relationship=CustomerRelationship.REPEAT,
+        is_contractor=False,
+    )
+    assert "large_job_cutoff_unset" in {f.code for f in flags}
+    assert any("needs_review: large-job cutoff unset" in f.message for f in flags)
+
+    # New contractors are already 60/40, so the unset cutoff does not matter.
+    flags = terms_flags_for_job(
+        40,
+        200_000,
+        small_job_max_sq_ft=10,
+        customer_relationship=CustomerRelationship.NEW,
+        is_contractor=True,
+    )
+    assert "large_job_cutoff_unset" not in {f.code for f in flags}
+
+    # Lump-sum jobs are not affected by the cutoff.
+    flags = terms_flags_for_job(8, 50_000, small_job_max_sq_ft=10)
+    assert flags == []

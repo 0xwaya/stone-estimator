@@ -79,7 +79,7 @@ intake -> pricing -> review -> branded PDF
 
 ### Business rules
 
-- **Deposit:** default 50/50 (50% deposit, 50% after installation). **Lump sum on completion for jobs of 10 sq ft or less.** 60/40 (deposit to schedule fabrication, balance after installation) on large jobs; the large-job threshold is **TBD**. All thresholds are tenant settings.
+- **Deposit:** these terms apply to every quote (Edward, Nov 18, 2026): **lump sum on completion for jobs of 10 sq ft or less**; **50/50 for a repeat customer**; **60/40 for a new contractor or a larger job**. The large-job cutoff is still unset (`large_job_min_sq_ft` / `large_job_min_cents` stay null); the engine then raises `needs_review: large-job cutoff unset` when that cutoff could change the split. New vs repeat is `QuoteRequest.customer_relationship`; `customer_type` is the contractor flag (and is also used for tax).
 - **Payment:** cash or Zelle is the preferred method and is quoted at the base price. There is no cash discount. A card fee applies only when the customer pays through a Stripe payment link with a card. The fee rate is a tenant setting. Visa caps credit-card surcharges at 3% and debit cards can't be surcharged; the engine flags any rate above 3%. First tenant: 3%, set Nov 18, 2026.
 - **Sales tax:** see [Sales tax](#sales-tax). Rates come from data; nothing is hardcoded.
 - **Sealing:** natural stone only, never quartz.
@@ -94,7 +94,7 @@ Pricing is sourced from Stone Bot's price lists. The first tenant's price book w
 - `/workspace/urbanstone/quotes/template/README.md` (standing pricing rules: cutouts, sealing, payment terms)
 - `/workspace/urbanstone/quotes/quote-log.md` (add-on prices on past quotes; past quotes are the regression set)
 
-Imported: price bands for granite, quartz and quartzite (3cm), sink and add-on prices, cost-plus settings, deposit thresholds, card fee (3%). Gaps: marble band, Chevron category and price, tear-out, edge upgrades and backsplash prices, large-job threshold, new-vs-repeat customer field.
+Imported: price bands for granite, quartz and quartzite (3cm), sink and add-on prices, cost-plus settings, deposit thresholds, card fee (3%). Gaps: marble band, Chevron category and price, tear-out, edge upgrades and backsplash prices, large-job threshold.
 
 Supplier cost catalogs (what the shop pays) are a separate feed from the contractor price book. They live only under `STONE_ESTIMATOR_DATA_DIR`, never in the repo, and are the source for good/better/best budget options.
 
@@ -220,7 +220,7 @@ None of these is stone- or countertop-specific. Suggested tiers are in the [Prod
 ## 8. Open questions
 
 1. **Chevron:** which category, and what price? Is "Chevron" also a branding mark (kit placement slot)?
-2. **Large-job threshold** for 60/40 (sq ft or dollars). Small jobs are settled: 10 sq ft or less is lump sum.
+2. **Large-job threshold** for 60/40 (sq ft or dollars). Small jobs are settled: 10 sq ft or less is lump sum. Until it is set, quotes that could go either way carry `needs_review: large-job cutoff unset`.
 3. **Card fee rate** for other tenants (Urban Stone is 3%, credit only, Visa cap).
 4. **CPA review** of the tax treatment, the dual-role election and the past quote that showed a tax line.
 5. **Ohio county rate config:** confirm the counties to support and who updates rates each quarter.
@@ -228,7 +228,7 @@ None of these is stone- or countertop-specific. Suggested tiers are in the [Prod
 7. **Branding kit:** where it is.
 8. **Hosting / deploy target** for the FastAPI app, and Postgres row-level security.
 9. **Product name.**
-10. **Large-job cutoff** and a new-vs-repeat field so 50/50 vs 60/40 can be applied automatically.
+10. **Large-job cutoff** so 60/40 can be applied automatically on larger jobs. The new-vs-repeat field (`customer_relationship`) is in place.
 11. **Supplier lists:** confirm the unit on each book when the page does not print one; add further suppliers as files arrive.
 
 ## Cursor Collaboration Setup

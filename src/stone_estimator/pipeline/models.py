@@ -31,9 +31,20 @@ class SaleType(StrEnum):
 
 
 class CustomerType(StrEnum):
+    """Who the sale is to. Used for tax treatment and as the contractor flag
+    for deposit terms (new contractors pay 60/40).
+    """
+
     HOMEOWNER = "homeowner"
     CONTRACTOR = "contractor"
     BUSINESS = "business"
+
+
+class CustomerRelationship(StrEnum):
+    """New vs repeat. Combined with customer_type to pick the deposit split."""
+
+    NEW = "new"
+    REPEAT = "repeat"
 
 
 class PropertyUse(StrEnum):
@@ -127,6 +138,10 @@ class QuoteRequest(BaseModel):
     promo_codes: list[str] = Field(default_factory=list)
     sale_type: SaleType = SaleType.INSTALLED
     customer_type: CustomerType = CustomerType.HOMEOWNER
+    customer_relationship: CustomerRelationship | None = Field(
+        default=None,
+        description="new or repeat; used with customer_type to pick 50/50 vs 60/40",
+    )
     property_use: PropertyUse = PropertyUse.RESIDENTIAL
     business_fixture: bool = Field(
         default=False, description="Installed counter is a fixture used in a business (taxable)"

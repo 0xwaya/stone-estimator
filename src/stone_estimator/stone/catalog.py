@@ -114,3 +114,16 @@ def list_supplier_catalogs(data_dir: Path, tenant_id: str) -> list[str]:
     if not folder.is_dir():
         return []
     return sorted(p.stem for p in folder.glob("*.yaml"))
+
+
+def load_active_catalogs(data_dir: Path, tenant_id: str) -> list[SupplierCatalog]:
+    """Load active supplier catalogs for a tenant. Skip unreadable files."""
+    catalogs: list[SupplierCatalog] = []
+    for catalog_id in list_supplier_catalogs(data_dir, tenant_id):
+        try:
+            catalog = load_supplier_catalog(data_dir, tenant_id, catalog_id)
+        except (PricingConfigError, ValueError, OSError):
+            continue
+        if catalog.active:
+            catalogs.append(catalog)
+    return catalogs

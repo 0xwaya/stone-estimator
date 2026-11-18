@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -98,3 +100,51 @@ def test_check_tax_needs_review_out_of_state(client: TestClient) -> None:
     data = client.post("/v1/estimate/check", json=body(project_state="KY")).json()
     assert data["tax"]["treatment"] == "needs_review"
     assert data["tax"]["tax_cents"] == 0
+
+
+def test_check_includes_three_budget_totals(tmp_path: Path) -> None:
+    """When a synthetic supplier catalog is present, check returns three totals."""
+    import shutil
+
+    from stone_estimator.stone.catalog import save_supplier_catalog
+    from stone_estimator.stone.suppliers import parse_source
+
+    data = tmp_path / "data"
+    shutil.copytree(DATA_DIR / "tenants" / "example", data / "tenants" / "example")
+    shutil.copytree(DATA_DIR / "tax", data / "tax")
+    fixture = (
+        Path(__file__).resolve().parent / "fixtures" / "suppliers" / "example-mont-pricelist.txt"
+    )
+    catalog = parse_source("mont", fixture)
+    save_supplier_catalog(data, "example", "example-mont", catalog)
+
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: Settings(data_dir=data)
+    client = TestClient(app)
+    data_out = client.post(
+        "/v1/estimate/check",
+        json=body(
+            material_category="granite",
+            material_name="Example",
+            thickness="3cm",
+            sq_ft_override=40,
+            rate_cents_per_sq_ft=5500,
+            customer_relationship="repeat",
+        ),
+    ).json()
+    assert data_out["valid"] is True
+    tiers = [o["tier"] for o in data_out["budget_options"]]
+    assert tiers == ["good", "better", "best"]
+    totals = [o["total_cents"] for o in data_out["budget_options"]]
+    assert totals[0] < totals[1] < totals[2]
+    for option in data_out["budget_options"]:
+        assert option["supplier"] == "Mont Surfaces"
+        assert option["cash_or_zelle_total_cents"] == option["total_cents"]
+        assert "representative_price_cents" not in option
+        assert "internal_breakdown" not in option
+
+
+def test_check_budget_options_empty_without_catalogs(client: TestClient) -> None:
+    data = client.post("/v1/estimate/check", json=body()).json()
+    assert data["valid"] is True
+    assert data["budget_options"] == []

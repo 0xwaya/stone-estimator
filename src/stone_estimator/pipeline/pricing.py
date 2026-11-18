@@ -17,6 +17,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from stone_estimator.pipeline.materials import resolve_material
 from stone_estimator.pipeline.models import (
+    CustomerType,
     LineItem,
     PricingMode,
     PropertyUse,
@@ -32,7 +33,12 @@ from stone_estimator.pipeline.tax import (
     TaxTable,
     decide_treatment,
 )
-from stone_estimator.pipeline.terms import TEMPLATES, payment_schedule, select_terms_for_job
+from stone_estimator.pipeline.terms import (
+    TEMPLATES,
+    payment_schedule,
+    select_terms_for_job,
+    terms_flags_for_job,
+)
 
 BPS = Decimal(10_000)
 RESIDENTIAL_DEPOSIT_CAP_TOTAL_CENTS = 2_500_000  # ORC 4722: residential contracts over $25,000
@@ -362,13 +368,15 @@ def price_quote(
         template = TEMPLATES[request.terms_override]
     else:
         t = book.terms
-        template = select_terms_for_job(
-            float(sq_ft),
-            total,
+        terms_kwargs = dict(
             small_job_max_sq_ft=t.small_job_max_sq_ft,
             large_job_min_sq_ft=t.large_job_min_sq_ft,
             large_job_min_cents=t.large_job_min_cents,
+            customer_relationship=request.customer_relationship,
+            is_contractor=request.customer_type is CustomerType.CONTRACTOR,
         )
+        template = select_terms_for_job(float(sq_ft), total, **terms_kwargs)
+        flags.extend(terms_flags_for_job(float(sq_ft), total, **terms_kwargs))
     schedule = payment_schedule(total, template)
 
     if (
