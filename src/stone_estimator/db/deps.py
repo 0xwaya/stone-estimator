@@ -12,7 +12,6 @@ from stone_estimator.db.session import (
     open_tenant_session,
     validate_tenant_id,
 )
-from stone_estimator.keys import find_active_key, parse_api_key
 
 
 def tenant_id_from_request(request: Request) -> str:
@@ -50,6 +49,10 @@ def require_api_key(request: Request) -> Iterator[TenantContext]:
     A missing, malformed, unknown, or revoked key is the same 401. The plaintext
     key is not logged.
     """
+    # Imported here so `python -m stone_estimator.keys` can load. keys imports
+    # the db package, and this module is imported while that package loads.
+    from stone_estimator.keys import find_active_key, parse_api_key
+
     raw = request.headers.get("X-API-Key")
     if raw is None or not raw.strip():
         raise HTTPException(status_code=401, detail="invalid API key")
