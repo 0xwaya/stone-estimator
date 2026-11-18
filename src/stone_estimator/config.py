@@ -31,11 +31,14 @@ class Settings(BaseSettings):
     migration_database_url: str | None = None
     # Login role the migration grants, and the only role the app may use on Postgres.
     app_db_role: str = "stone_estimator_app"
+    # Optional bootstrap key. When set, a matching X-API-Key is accepted and only its
+    # hash is stored. Empty disables it. Never commit a value.
+    api_key: str | None = None
     # TODO: LLM provider settings and storage bucket once those layers exist.
 
-    @field_validator("migration_database_url", mode="before")
+    @field_validator("migration_database_url", "api_key", mode="before")
     @classmethod
-    def _blank_migration_url(cls, value: object) -> object:
+    def _blank_optional(cls, value: object) -> object:
         if value is None or (isinstance(value, str) and not value.strip()):
             return None
         return value

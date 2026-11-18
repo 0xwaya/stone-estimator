@@ -1,5 +1,6 @@
 """Request-scoped database sessions, each bound to one tenant."""
 
+import hmac
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Annotated
@@ -7,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from stone_estimator.config import get_settings
 from stone_estimator.db.session import (
     get_session_factory,
     open_tenant_session,
@@ -51,7 +53,7 @@ def require_api_key(request: Request) -> Iterator[TenantContext]:
     """
     # Imported here so `python -m stone_estimator.keys` can load. keys imports
     # the db package, and this module is imported while that package loads.
-    from stone_estimator.keys import find_active_key, parse_api_key
+    from stone_estimator.keys import find_active_key, parse_api_key, remember_configured_key
 
     raw = request.headers.get("X-API-Key")
     if raw is None or not raw.strip():
@@ -60,7 +62,10 @@ def require_api_key(request: Request) -> Iterator[TenantContext]:
     tenant_id = parse_api_key(token)
     if tenant_id is None:
         raise HTTPException(status_code=401, detail="invalid API key")
+    configured = get_settings().api_key
     with open_tenant_session(get_session_factory(), tenant_id) as session:
+        if configured is not None and hmac.compare_digest(token.encode(), configured.encode()):
+            remember_configured_key(session, token)
         key = find_active_key(session, token)
         if key is None:
             raise HTTPException(status_code=401, detail="invalid API key")

@@ -56,6 +56,8 @@ python -m stone_estimator.keys revoke --tenant example --key-id 1
 
 A key looks like `sek.<tenant_id>.<secret>`. Send it as `X-API-Key`. A missing, wrong, or revoked key is `401`. Another tenant's quote is `404`.
 
+`STONE_ESTIMATOR_API_KEY` is an optional bootstrap key. When it is set, a matching `X-API-Key` is accepted and only its hash is stored. Leave it empty to disable that path. Do not commit a value.
+
 Example (fake `example` tenant):
 
 ```bash
@@ -111,3 +113,4 @@ Settings are read from environment variables prefixed with `STONE_ESTIMATOR_` (o
 | `STONE_ESTIMATOR_LOG_LEVEL` | `INFO` | |
 | `STONE_ESTIMATOR_DATA_DIR` | `data` | Tax rates, per-tenant price books / branding, and (outside the repo) supplier catalogs |
 | `STONE_ESTIMATOR_DATABASE_URL` | `sqlite:///./stone_estimator.db` | Use `postgresql+psycopg://...` in production (`pip install -e '.[postgres]'`) |
+| `STONE_ESTIMATOR_API_KEY` | empty | Optional bootstrap key. Sent by the client as `X-API-Key`. The app stores only the hash |

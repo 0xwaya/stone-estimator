@@ -302,6 +302,31 @@ def test_api_keys_follow_tenant_rls(pg: Postgres, seed: Seed) -> None:
     assert names == [("tenant-a", "a"), ("tenant-b", "b")]
 
 
+def test_app_role_can_insert_only_its_bound_tenant(pg: Postgres) -> None:
+    with _bound(pg.app, "tenant-c") as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO tenants (id, name, created_at)
+                VALUES ('tenant-c', 'Tenant C', CURRENT_TIMESTAMP)
+                """
+            )
+        )
+        seen = conn.execute(text("SELECT id FROM tenants")).scalars().all()
+        assert seen == ["tenant-c"]
+        with pytest.raises(DBAPIError, match="row-level security"):
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO tenants (id, name, created_at)
+                    VALUES ('tenant-d', 'No', CURRENT_TIMESTAMP)
+                    """
+                )
+            )
+    with pg.admin.begin() as conn:
+        conn.execute(text("DELETE FROM tenants WHERE id = 'tenant-c'"))
+
+
 def test_raw_sql_cannot_write_another_tenant(pg: Postgres, seed: Seed) -> None:
     del seed
     with _bound(pg.app, "tenant-a") as conn:
