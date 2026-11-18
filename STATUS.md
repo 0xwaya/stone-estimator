@@ -14,10 +14,19 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 | WS4 | Platform: tenants, persistence, auth, API | `feat/quote-lifecycle` | 0xwaya Bot | ready for review | | Nov 18, 2026 | API keys hashed with sha256 and shown once. Quote save, list, get, approve, and PDF. `/health` and `/v1/estimate/check` stay session-free. Dockerfile still open |
 | WS5 | Tests and CI | `feat/ci` | | open | | | Suite green locally (ruff + pytest); CI workflow unchanged |
 | WS6 | Postgres tenant isolation | `feat/postgres-rls` | 0xwaya Bot | done | | Nov 17, 2026 | FORCE RLS on tenant-scoped tables, non-owner role `stone_estimator_app`, per-transaction `app.tenant_id`. Postgres tests skip without a server. docker-compose and CI service added |
+| WS7 | Supplier sourcing | `feat/supplier-sourcing` | 0xwaya Bot | in progress | | Nov 18, 2026 | Good/better/best budget options from supplier price books. Stone-only code lives in `src/stone_estimator/stone/`. Supplier costs stay outside the repo. Drawings and layout input are deferred. |
+
+## Product direction (Edward, Nov 18, 2026)
+
+Two products on one shared engine, not two codebases. The shared core is tenants, price books, deposit terms, tax treatment, PDF render, approval, and API keys.
+
+- **Stone estimator:** first product. Ships first, target launch Mon Dec 28, 2026. Next feature is material sourcing with good/better/best tiers from supplier price books. Drawings and layout input come later.
+- **General contractor estimator:** phase 2 after the stone launch. Reuses the shared engine and adds trade modules (tile, demo, framing, plumbing, electrical) and job phases. Stone-only logic stays in its own module so this can be added without a rewrite.
 
 ## Done on Nov 18, 2026
 
 - Quote lifecycle API and per-tenant API keys (`feat/quote-lifecycle`): `POST/GET /v1/quotes`, approve, PDF, sha256 keys, Alembic migration with forced RLS on `api_keys`.
+- Urban Stone card fee set to 3% (300 bps) and deposit rules recorded in that tenant's price book (10 sq ft or less is lump sum; repeat customers 50/50; new contractors or larger jobs 60/40). The large-job cutoff and a new-vs-repeat field on the quote are still open. Commit `7a40480` on `scaffold/fastapi`, not pushed.
 
 ## Done on Nov 17, 2026
 
@@ -28,7 +37,7 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 
 ## Waiting on Edward
 
-Large-job (60/40) size cutoff · new-vs-repeat customer field · Chevron category and price · marble band · branding kit location · CPA review · county coverage · deploy target.
+Large-job (60/40) size or dollar cutoff · new-vs-repeat customer field on the quote · Chevron category and price · marble band · branding kit location · CPA review · county coverage · deploy target · 2026 Mont (or other) supplier lists when available.
 
 ## Contract changes
 
