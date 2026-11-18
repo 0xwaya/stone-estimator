@@ -7,7 +7,7 @@ already be bound to this tenant (see bind_tenant / get_db).
 
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from stone_estimator.db.models import ApiKeyRow, CustomerRow, QuoteRow, Tenant
@@ -112,19 +112,38 @@ class TenantRepository:
     def mark_approved(self, quote_id: int, api_key_id: int) -> QuoteRow:
         """Record approval on the row and on the frozen snapshot.
 
-        The priced snapshot is not recomputed. A second approval leaves the
-        original approver and timestamp in place.
+        The priced snapshot is not recomputed. The status change is a conditional
+        update, and Postgres locks the row, so a second approval cannot replace
+        the first approver or timestamp.
         """
-        row = self.get_quote(quote_id)
         key = self.get_api_key(api_key_id)
         if key.revoked_at is not None:
             raise PermissionError("api key is revoked")
+        stmt = select(QuoteRow).where(QuoteRow.tenant_id == self.tenant_id, QuoteRow.id == quote_id)
+        if self.session.get_bind().dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        row = self.session.scalar(stmt)
+        if row is None:
+            raise NotFound(f"quote {quote_id}")
         if row.status == "approved":
             return row
         quote = Quote.model_validate(row.snapshot).model_copy(update={"approved": True})
-        row.status = "approved"
-        row.approved_at = datetime.now(UTC)
-        row.approved_by_key_id = key.id
-        row.snapshot = quote.model_dump(mode="json")
+        approved_at = datetime.now(UTC)
+        self.session.execute(
+            update(QuoteRow)
+            .where(
+                QuoteRow.tenant_id == self.tenant_id,
+                QuoteRow.id == quote_id,
+                QuoteRow.status != "approved",
+            )
+            .values(
+                status="approved",
+                approved_at=approved_at,
+                approved_by_key_id=key.id,
+                snapshot=quote.model_dump(mode="json"),
+            )
+        )
         self.session.flush()
-        return row
+        self.session.expire(row)
+        # A concurrent approval matches zero rows. The re-read is that approval.
+        return self.get_quote(quote_id)

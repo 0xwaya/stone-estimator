@@ -11,11 +11,14 @@ from stone_estimator.db import (
     CustomerRow,
     QuoteRow,
     TenantRepository,
+    bind_tenant,
     create_tenant,
     make_engine,
     make_session_factory,
+    open_tenant_session,
 )
 from stone_estimator.db.repository import NotFound
+from stone_estimator.keys import issue_api_key
 from stone_estimator.pipeline.models import Customer
 from stone_estimator.pipeline.pricebook import PriceBook
 from stone_estimator.pipeline.pricing import price_quote
@@ -72,6 +75,36 @@ def test_composite_fk_blocks_cross_tenant_link_at_db_level(session) -> None:
     session.add(QuoteRow(tenant_id="tenant-a", customer_id=cust_b.id, total_cents=1, snapshot={}))
     with pytest.raises(IntegrityError):
         session.flush()
+
+
+def test_second_approve_keeps_the_first_approver(tmp_path: Path, example_book, tax_table) -> None:
+    engine = make_engine(f"sqlite:///{tmp_path / 'approve.db'}")
+    Base.metadata.create_all(engine)
+    factory = make_session_factory(engine)
+    with open_tenant_session(factory, "tenant-a") as session:
+        create_tenant(session, "tenant-a", "Tenant A")
+        first, _raw = issue_api_key(session, "tenant-a", "first")
+        second, _raw = issue_api_key(session, "tenant-a", "second")
+        row = TenantRepository(session, "tenant-a").add_quote(
+            _quote("tenant-a", example_book, tax_table)
+        )
+        quote_id, first_id, second_id = row.id, first.id, second.id
+
+    stale = factory()
+    bind_tenant(stale, "tenant-a")
+    try:
+        assert TenantRepository(stale, "tenant-a").get_quote(quote_id).status == "draft"
+        with open_tenant_session(factory, "tenant-a") as winner:
+            saved = TenantRepository(winner, "tenant-a").mark_approved(quote_id, first_id)
+            assert saved.approved_by_key_id == first_id
+            first_at = saved.approved_at
+        kept = TenantRepository(stale, "tenant-a").mark_approved(quote_id, second_id)
+        assert kept.approved_by_key_id == first_id
+        assert kept.approved_at == first_at
+        stale.commit()
+    finally:
+        stale.close()
+        engine.dispose()
 
 
 def test_snapshot_is_frozen_quote(session, example_book, tax_table) -> None:

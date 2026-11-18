@@ -122,12 +122,13 @@ def approve_quote(quote_id: int, ctx: Auth) -> QuoteRecord:
         if blocks_approval(quote.flags):
             raise HTTPException(status_code=409, detail="high-severity review flags block approval")
         row = TenantRepository(ctx.session, ctx.tenant_id).mark_approved(quote_id, ctx.api_key_id)
-        logger.info(
-            "approved quote %s for tenant %s with api key %s",
-            row.id,
-            ctx.tenant_id,
-            ctx.api_key_id,
-        )
+        if row.approved_by_key_id == ctx.api_key_id:
+            logger.info(
+                "approved quote %s for tenant %s with api key %s",
+                row.id,
+                ctx.tenant_id,
+                ctx.api_key_id,
+            )
     return _record(row)
 
 

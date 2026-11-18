@@ -8,6 +8,7 @@ this is the only module that reads a BrandProfile.
 from datetime import date
 from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import yaml
 from reportlab.lib import colors
@@ -30,6 +31,11 @@ def load_brand_profile(data_dir: Path, tenant_id: str) -> BrandProfile:
     if not path.is_file():
         raise RenderError(f"no branding config for tenant {tenant_id!r}")
     return BrandProfile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def _xml(value: str) -> str:
+    """Escape text that ReportLab's Paragraph parser treats as markup."""
+    return escape(value)
 
 
 def money(cents: int) -> str:
@@ -80,12 +86,12 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
     story = []
 
     # Header band: everything here comes from the BrandProfile.
-    header_left = [Paragraph(brand.company_name, heading)]
+    header_left = [Paragraph(_xml(brand.company_name), heading)]
     if brand.tagline:
-        header_left.append(Paragraph(brand.tagline, tagline))
-    contact = " · ".join(x for x in (brand.contact_phone, brand.contact_email) if x)
+        header_left.append(Paragraph(_xml(brand.tagline), tagline))
+    contact = " · ".join(_xml(x) for x in (brand.contact_phone, brand.contact_email) if x)
     if brand.website:
-        contact = " · ".join(x for x in (contact, str(brand.website)) if x)
+        contact = " · ".join(x for x in (contact, _xml(str(brand.website))) if x)
     header_right = [Paragraph(contact, ParagraphStyle("hc", parent=tagline, alignment=TA_RIGHT))]
     logo_cell = ""
     if brand.logo_path and Path(brand.logo_path).is_file():
@@ -115,7 +121,7 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
     meta = [
         [
             Paragraph(f"<b>{title}</b>", body),
-            Paragraph(f"Quote No. {number}<br/>Date {quote_day:%b %d, %Y}", right),
+            Paragraph(f"Quote No. {_xml(number)}<br/>Date {quote_day:%b %d, %Y}", right),
         ]
     ]
     t = Table(meta, colWidths=[width * 0.6, width * 0.4])
@@ -132,14 +138,16 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
         [
             Paragraph(
                 "<br/>".join(
-                    x for x in (req.customer.name, req.customer.company, req.customer.email) if x
+                    _xml(x)
+                    for x in (req.customer.name, req.customer.company, req.customer.email)
+                    if x
                 ),
                 body,
             ),
-            Paragraph(f"{req.project_name}<br/>{req.project_address}", body),
+            Paragraph(f"{_xml(req.project_name)}<br/>{_xml(req.project_address)}", body),
             Paragraph(
-                f"{material}, {req.thickness}"
-                + (f"<br/><i>{quote.material_note}</i>" if quote.material_note else ""),
+                f"{_xml(material)}, {_xml(req.thickness)}"
+                + (f"<br/><i>{_xml(quote.material_note)}</i>" if quote.material_note else ""),
                 body,
             ),
         ],
@@ -157,7 +165,7 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
         unit = "" if line.unit == "each" else f" {line.unit}"
         rows.append(
             [
-                Paragraph(line.description, body),
+                Paragraph(_xml(line.description), body),
                 f"{_qty(line.qty)}{unit}",
                 money(line.rate_cents),
                 money(line.amount_cents),
@@ -205,7 +213,7 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
         story.append(Paragraph(f"Valid through {quote.valid_through:%b %d, %Y}.", body))
     if brand.closing_text:
         story.append(Spacer(1, 10))
-        story.append(Paragraph(brand.closing_text, body))
+        story.append(Paragraph(_xml(brand.closing_text), body))
 
     footer_parts = (brand.legal_name or brand.company_name, brand.address)
     footer_text = " · ".join(x for x in footer_parts if x)
