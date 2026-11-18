@@ -17,6 +17,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from stone_estimator.pipeline.materials import resolve_material
 from stone_estimator.pipeline.models import (
+    CustomerType,
     LineItem,
     PricingMode,
     PropertyUse,
@@ -32,7 +33,12 @@ from stone_estimator.pipeline.tax import (
     TaxTable,
     decide_treatment,
 )
-from stone_estimator.pipeline.terms import TEMPLATES, payment_schedule, select_terms_for_job
+from stone_estimator.pipeline.terms import (
+    TEMPLATES,
+    payment_schedule,
+    select_terms_for_job,
+    terms_flags_for_job,
+)
 
 BPS = Decimal(10_000)
 RESIDENTIAL_DEPOSIT_CAP_TOTAL_CENTS = 2_500_000  # ORC 4722: residential contracts over $25,000
@@ -57,9 +63,19 @@ def piece_sq_ft(length_in: float, depth_in: float) -> int:
 def job_sq_ft(request: QuoteRequest) -> Decimal:
     if request.sq_ft_override is not None:
         return Decimal(str(request.sq_ft_override))
-    if not request.pieces:
-        raise PricingConfigError("no pieces and no sq_ft_override: square footage unknown")
-    return Decimal(sum(piece_sq_ft(p.length_in, p.depth_in) for p in request.pieces))
+    if request.pieces:
+        return Decimal(sum(piece_sq_ft(p.length_in, p.depth_in) for p in request.pieces))
+    if request.approx_sq_ft is not None:
+        return Decimal(str(request.approx_sq_ft))
+    if request.approx_linear_ft is not None and request.approx_depth_in is not None:
+        return (
+            Decimal(str(request.approx_linear_ft))
+            * Decimal(str(request.approx_depth_in))
+            / Decimal(12)
+        )
+    raise PricingConfigError(
+        "no pieces, no sq_ft_override, and no approximate size: square footage unknown"
+    )
 
 
 def _area_sq_ft(request: QuoteRequest, area: str) -> Decimal | None:
@@ -362,13 +378,15 @@ def price_quote(
         template = TEMPLATES[request.terms_override]
     else:
         t = book.terms
-        template = select_terms_for_job(
-            float(sq_ft),
-            total,
+        terms_kwargs = dict(
             small_job_max_sq_ft=t.small_job_max_sq_ft,
             large_job_min_sq_ft=t.large_job_min_sq_ft,
             large_job_min_cents=t.large_job_min_cents,
+            customer_relationship=request.customer_relationship,
+            is_contractor=request.customer_type is CustomerType.CONTRACTOR,
         )
+        template = select_terms_for_job(float(sq_ft), total, **terms_kwargs)
+        flags.extend(terms_flags_for_job(float(sq_ft), total, **terms_kwargs))
     schedule = payment_schedule(total, template)
 
     if (

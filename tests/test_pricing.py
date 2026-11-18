@@ -138,8 +138,19 @@ def test_card_fee_from_config(example_book: PriceBook, tax_table: TaxTable) -> N
 
 
 def test_no_card_fee_when_rate_unset(t001_book: PriceBook, tax_table: TaxTable) -> None:
-    q = price_quote(make_request(tenant_id="t001", rate_cents_per_sq_ft=6500), t001_book, tax_table)
+    book = t001_book.model_copy(
+        update={"payment": t001_book.payment.model_copy(update={"card_fee_bps": None})}
+    )
+    q = price_quote(make_request(tenant_id="t001", rate_cents_per_sq_ft=6500), book, tax_table)
     assert q.card_fee_cents is None and q.card_total_cents is None
+
+
+def test_t001_card_fee_is_three_percent(t001_book: PriceBook, tax_table: TaxTable) -> None:
+    assert t001_book.payment.card_fee_bps == 300
+    q = price_quote(make_request(tenant_id="t001", rate_cents_per_sq_ft=6500), t001_book, tax_table)
+    assert q.card_fee_cents is not None
+    assert q.card_total_cents == q.total_cents + q.card_fee_cents
+    assert "card_fee_above_visa_cap" not in {f.code for f in q.flags}
 
 
 def test_card_fee_above_visa_cap_flagged(example_book: PriceBook, tax_table: TaxTable) -> None:
@@ -194,3 +205,39 @@ def test_taxable_sale_without_county_fails_closed(
 ) -> None:
     with pytest.raises(TaxConfigError):
         price_quote(make_request(sale_type="material_only"), example_book, tax_table)
+
+
+def test_new_contractor_gets_sixty_forty(t001_book: PriceBook, tax_table: TaxTable) -> None:
+    q = price_quote(
+        make_request(
+            tenant_id="t001",
+            sq_ft_override=40,
+            customer_type="contractor",
+            customer_relationship="new",
+            rate_cents_per_sq_ft=6500,
+        ),
+        t001_book,
+        tax_table,
+    )
+    assert q.terms_kind is TermsKind.SIXTY_FORTY
+    assert "large_job_cutoff_unset" not in {f.code for f in q.flags}
+
+
+def test_repeat_customer_flags_unset_large_job_cutoff(
+    t001_book: PriceBook, tax_table: TaxTable
+) -> None:
+    assert t001_book.terms.large_job_min_sq_ft is None
+    q = price_quote(
+        make_request(
+            tenant_id="t001",
+            sq_ft_override=40,
+            customer_type="homeowner",
+            customer_relationship="repeat",
+            rate_cents_per_sq_ft=6500,
+        ),
+        t001_book,
+        tax_table,
+    )
+    assert q.terms_kind is TermsKind.FIFTY_FIFTY
+    flag = next(f for f in q.flags if f.code == "large_job_cutoff_unset")
+    assert flag.message == "needs_review: large-job cutoff unset"

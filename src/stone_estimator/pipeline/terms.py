@@ -7,7 +7,12 @@ built-in values.
 
 from pydantic import BaseModel, Field, model_validator
 
-from stone_estimator.pipeline.models import PaymentInstallment, TermsKind
+from stone_estimator.pipeline.models import (
+    CustomerRelationship,
+    PaymentInstallment,
+    ReviewFlag,
+    TermsKind,
+)
 
 __all__ = [
     "FIFTY_FIFTY",
@@ -19,6 +24,7 @@ __all__ = [
     "payment_schedule",
     "select_terms",
     "select_terms_for_job",
+    "terms_flags_for_job",
 ]
 
 
@@ -75,26 +81,100 @@ TEMPLATES: dict[TermsKind, TermsTemplate] = {
 }
 
 
+def _is_lump_sum(sq_ft: float, small_job_max_sq_ft: float | None) -> bool:
+    return small_job_max_sq_ft is not None and sq_ft <= small_job_max_sq_ft
+
+
+def _is_large_job(
+    sq_ft: float,
+    total_cents: int,
+    large_job_min_sq_ft: float | None,
+    large_job_min_cents: int | None,
+) -> bool:
+    if large_job_min_sq_ft is not None and sq_ft >= large_job_min_sq_ft:
+        return True
+    if large_job_min_cents is not None and total_cents >= large_job_min_cents:
+        return True
+    return False
+
+
+def _is_new_contractor(
+    customer_relationship: CustomerRelationship | None, is_contractor: bool
+) -> bool:
+    return customer_relationship is CustomerRelationship.NEW and is_contractor
+
+
 def select_terms_for_job(
     sq_ft: float,
     total_cents: int,
     small_job_max_sq_ft: float | None = None,
     large_job_min_sq_ft: float | None = None,
     large_job_min_cents: int | None = None,
+    *,
+    customer_relationship: CustomerRelationship | None = None,
+    is_contractor: bool = False,
 ) -> TermsTemplate:
-    """Pick a template from job size in sq ft (and optionally dollars). Default is 50/50.
+    """Pick a template from job size and customer type.
 
-    - sq_ft <= small_job_max_sq_ft -> lump sum (agreed rule: jobs of 10 sq ft or less)
-    - sq_ft >= large_job_min_sq_ft, or total >= large_job_min_cents -> 60/40 (threshold TBD)
-    All thresholds come from tenant config; None turns that rule off.
+    Confirmed rules (Edward, Nov 18, 2026), applied to every quote:
+
+    - sq_ft <= small_job_max_sq_ft -> lump sum (jobs of 10 sq ft or less)
+    - new contractor -> 60/40
+    - larger job (sq_ft or dollars at or above the tenant cutoff) -> 60/40
+    - repeat customer -> 50/50
+    - otherwise 50/50 (including a missing new/repeat value, so past quotes stay put)
+
+    ``large_job_min_sq_ft`` / ``large_job_min_cents`` stay None until the cutoff
+    is set. Use ``terms_flags_for_job`` for the review flag that raises then.
     """
-    if small_job_max_sq_ft is not None and sq_ft <= small_job_max_sq_ft:
+    if _is_lump_sum(sq_ft, small_job_max_sq_ft):
         return LUMP_SUM
-    if large_job_min_sq_ft is not None and sq_ft >= large_job_min_sq_ft:
+    if _is_new_contractor(customer_relationship, is_contractor):
         return SIXTY_FORTY
-    if large_job_min_cents is not None and total_cents >= large_job_min_cents:
+    if _is_large_job(sq_ft, total_cents, large_job_min_sq_ft, large_job_min_cents):
         return SIXTY_FORTY
     return FIFTY_FIFTY
+
+
+def terms_flags_for_job(
+    sq_ft: float,
+    total_cents: int,
+    small_job_max_sq_ft: float | None = None,
+    large_job_min_sq_ft: float | None = None,
+    large_job_min_cents: int | None = None,
+    *,
+    customer_relationship: CustomerRelationship | None = None,
+    is_contractor: bool = False,
+) -> list[ReviewFlag]:
+    """Review flags for deposit selection.
+
+    Raises ``large_job_cutoff_unset`` when the large-job cutoff is still
+    null and that cutoff could change 50/50 vs 60/40. New contractors are
+    already 60/40, so the unset cutoff does not matter for them. Lump-sum
+    jobs are also skipped.
+    """
+    if _is_lump_sum(sq_ft, small_job_max_sq_ft):
+        return []
+    flags: list[ReviewFlag] = []
+    cutoff_unset = large_job_min_sq_ft is None and large_job_min_cents is None
+    already_sixty = _is_new_contractor(customer_relationship, is_contractor)
+    if cutoff_unset and not already_sixty:
+        flags.append(
+            ReviewFlag(
+                code="large_job_cutoff_unset",
+                severity="medium",
+                message="needs_review: large-job cutoff unset",
+            )
+        )
+    if customer_relationship is None:
+        flags.append(
+            ReviewFlag(
+                code="customer_relationship_unset",
+                severity="low",
+                message="New vs repeat is not set; deposit terms defaulted without it.",
+            )
+        )
+    return flags
 
 
 def payment_schedule(total_cents: int, template: TermsTemplate) -> list[PaymentInstallment]:

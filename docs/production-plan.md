@@ -1,6 +1,6 @@
 # Stone Estimator: production plan
 
-Updated Nov 17, 2026 (ET). **Stack: Python 3.12+ with FastAPI** (branch `scaffold/fastapi`). A Next.js web app was considered and dropped on Nov 17, 2026; there is no JavaScript app in the plan. High-level plan for a standalone estimating and quoting product for stone and countertop contractors. For the build instructions coding agents follow, see [HANDOFF.md](../HANDOFF.md).
+Updated Nov 18, 2026 (ET). **Stack: Python 3.12+ with FastAPI** (branch `scaffold/fastapi`). A Next.js web app was considered and dropped on Nov 17, 2026; there is no JavaScript app in the plan. High-level plan for a standalone estimating and quoting product. For the build instructions coding agents follow, see [HANDOFF.md](../HANDOFF.md).
 
 Contents: [Product](#product) · [1. MVP scope](#1-mvp-scope) · [Sales tax](#sales-tax) · [Branding kit](#branding-kit-placeholder) · [2. Stack and architecture](#2-stack-and-architecture) · [3. Data model](#3-data-model) · [4. Deployment](#4-deployment) · [5. Roadmap](#5-roadmap) · [6. Monetization](#6-monetization) · [7. Risks](#7-risks) · [8. Open questions](#8-open-questions) · [Cursor Collaboration Setup](#cursor-collaboration-setup)
 
@@ -8,7 +8,12 @@ Contents: [Product](#product) · [1. MVP scope](#1-mvp-scope) · [Sales tax](#sa
 
 ### What it is
 
-A standalone SaaS product: estimating and quoting for stone and countertop contractors. It is not a tool customized to one shop.
+Two products on one shared estimating engine, not two codebases (Edward, Nov 18, 2026). The shared core is tenants, price books, deposit terms, tax treatment, PDF render, approval, and API keys.
+
+- **Stone estimator:** the first product, and the one this plan ships first. Estimating and quoting for stone and countertop contractors. Urban Stone Collective is the first customer and the training ground, not the whole product. Next feature after the current prototype is material sourcing: merged supplier price books feeding good, better, and best ballpark budget options for preliminary estimates (before a drawing). A final estimate uses a measured takeoff and the price book. Drawings and layout input are deferred until after that.
+- **General contractor estimator:** phase 2, after the stone launch. Same engine, plus trade modules (tile, demo, framing, plumbing, electrical) and job phases. Stone-only logic stays in its own module (`src/stone_estimator/stone/`) so this can be added without a rewrite.
+
+It is not a tool customized to one shop.
 
 Urban Stone Collective is the first customer and the training ground, not the whole product:
 
@@ -49,8 +54,8 @@ Founding-customer offer (suggestion): early contractors lock their launch price 
 | Area | At launch | Later (2027) |
 |---|---|---|
 | Tenancy | Multi-tenant, owner and estimator roles | Finer permissions, SSO |
-| Input | Form intake, pieces with sq ft round-up, paste-intake with confirmation | Drawing takeoff assist, photo measurements |
-| Pricing | Deterministic pricing from tenant price books, add-ons, deposit templates, card fee, tax treatment and rates from data, review flags, human approval | Slab layout and yield, supplier price-list import wizard, generic per-tenant promotions |
+| Input | Form intake, pieces with sq ft round-up, paste-intake with confirmation | Drawing takeoff assist, layout input, photo measurements (deferred) |
+| Pricing | Deterministic pricing from tenant price books, add-ons, deposit templates, card fee, tax treatment and rates from data, review flags, human approval; first slice of supplier sourcing (good/better/best budget options) | Slab layout and yield, more supplier feeds, generic per-tenant promotions |
 | Output | Branded one-page quote PDF, quote numbering, frozen pricing snapshot | E-signature, customer portal |
 | Delivery | Download or share link; the user sends it | Email from the app, follow-ups |
 | Billing | Stripe subscriptions for founding customers | Self-serve plans, annual billing |
@@ -74,8 +79,8 @@ intake -> pricing -> review -> branded PDF
 
 ### Business rules
 
-- **Deposit:** default 50/50 (50% deposit, 50% after installation). **Lump sum on completion for jobs of 10 sq ft or less.** 60/40 (deposit to schedule fabrication, balance after installation) on large jobs; the large-job threshold is **TBD**. All thresholds are tenant settings.
-- **Payment:** cash or Zelle is the preferred method and is quoted at the base price. There is no cash discount. A card fee applies only when the customer pays through a Stripe payment link with a card. The fee rate is a tenant setting and is **TBD**. Visa caps credit-card surcharges at 3% and debit cards can't be surcharged; the engine flags any rate above 3%.
+- **Deposit:** these terms apply to every quote (Edward, Nov 18, 2026): **lump sum on completion for jobs of 10 sq ft or less**; **50/50 for a repeat customer**; **60/40 for a new contractor or a larger job**. The large-job cutoff is still unset (`large_job_min_sq_ft` / `large_job_min_cents` stay null); the engine then raises `needs_review: large-job cutoff unset` when that cutoff could change the split. New vs repeat is `QuoteRequest.customer_relationship`; `customer_type` is the contractor flag (and is also used for tax).
+- **Payment:** cash or Zelle is the preferred method and is quoted at the base price. There is no cash discount. A card fee applies only when the customer pays through a Stripe payment link with a card. The fee rate is a tenant setting. Visa caps credit-card surcharges at 3% and debit cards can't be surcharged; the engine flags any rate above 3%. First tenant: 3%, set Nov 18, 2026.
 - **Sales tax:** see [Sales tax](#sales-tax). Rates come from data; nothing is hardcoded.
 - **Sealing:** natural stone only, never quartz.
 - **Scope of the service:** design, raw materials, fabrication and installation are sold as one installed service.
@@ -89,7 +94,9 @@ Pricing is sourced from Stone Bot's price lists. The first tenant's price book w
 - `/workspace/urbanstone/quotes/template/README.md` (standing pricing rules: cutouts, sealing, payment terms)
 - `/workspace/urbanstone/quotes/quote-log.md` (add-on prices on past quotes; past quotes are the regression set)
 
-Imported: price bands for granite, quartz and quartzite (3cm), sink and add-on prices, cost-plus settings, deposit thresholds. Gaps: marble band, Chevron category and price, tear-out, edge upgrades and backsplash prices, card fee rate, large-job threshold.
+Imported: price bands for granite, quartz and quartzite (3cm), sink and add-on prices, cost-plus settings, deposit thresholds, card fee (3%). Gaps: marble band, Chevron category and price, tear-out, edge upgrades and backsplash prices, large-job threshold.
+
+Supplier cost catalogs (what the shop pays) are a separate feed from the contractor price book. They live only under `STONE_ESTIMATOR_DATA_DIR`, never in the repo, and are the source for good/better/best ballpark budget options. Every catalog row keeps the supplier's printed name, code, price, unit, slab size, list, and page; inferred units are marked. The same stone from two suppliers is kept as two entries. A verification script re-extracts each source PDF and reports match rates by name, not costs.
 
 ### Client-specific overrides (not core)
 
@@ -101,7 +108,7 @@ These belong to the Urban Stone tenant or to a single job, using the same overri
 
 ### Out of scope at launch
 
-Drawing takeoff, slab layout, sending email, collecting payment in-app, and trades other than countertops.
+Drawing takeoff and layout input (deferred), slab layout, sending email, collecting payment in-app, and the general contractor product (phase 2: tile, demo, framing, plumbing, electrical, and job phases).
 
 ## Sales tax
 
@@ -174,12 +181,13 @@ Summary (Postgres, every table keyed by tenant, money in integer cents, rates as
 | Prototype | Wed Nov 18 - Tue Dec 1, 2026 |
 | Internal dogfood on real Urban Stone jobs | Wed Dec 2 - Fri Dec 18, 2026 |
 | Code freeze and hardening | Mon Dec 21 - Wed Dec 23, 2026 |
-| Launch (v1.0) | Mon Dec 28, 2026 |
+| Launch (v1.0), stone product | Mon Dec 28, 2026 |
 | Beta with 5 external contractors | Jan - Feb 2027 |
+| General contractor product (phase 2) | After the stone launch, 2027 |
 
 Prototype exit (Dec 1): the pipeline runs end to end on the first tenant's imported price book, reproduces at least 5 past quotes to the cent, renders a branded one-page PDF, enforces approval, and passes CI. Details are in [HANDOFF.md](../HANDOFF.md).
 
-Honest read: the MVP and the first tenant are realistic for 2026, plus 1-2 founding contractors onboarded by hand. The 5-contractor beta, drawing takeoff and self-serve signup slip to 2027. If the prototype runs late, launch moves to early January rather than cutting tests or the approval step.
+Honest read: the stone MVP and the first tenant are realistic for 2026, plus 1-2 founding contractors onboarded by hand. The 5-contractor beta, drawing takeoff, the general contractor product, and self-serve signup slip to 2027. If the prototype runs late, launch moves to early January rather than cutting tests or the approval step.
 
 ## 6. Monetization
 
@@ -212,14 +220,16 @@ None of these is stone- or countertop-specific. Suggested tiers are in the [Prod
 ## 8. Open questions
 
 1. **Chevron:** which category, and what price? Is "Chevron" also a branding mark (kit placement slot)?
-2. **Large-job threshold** for 60/40 (sq ft or dollars). Small jobs are settled: 10 sq ft or less is lump sum.
-3. **Card fee rate** for Stripe payment links (credit only, 3% max under Visa rules).
+2. **Large-job threshold** for 60/40 (sq ft or dollars). Small jobs are settled: 10 sq ft or less is lump sum. Until it is set, quotes that could go either way carry `needs_review: large-job cutoff unset`.
+3. **Card fee rate** for other tenants (Urban Stone is 3%, credit only, Visa cap).
 4. **CPA review** of the tax treatment, the dual-role election and the past quote that showed a tax line.
 5. **Ohio county rate config:** confirm the counties to support and who updates rates each quarter.
 6. **Pricing import:** confirm the imported price book; add the marble band and tear-out, edge-upgrade and backsplash prices.
 7. **Branding kit:** where it is.
 8. **Hosting / deploy target** for the FastAPI app, and Postgres row-level security.
 9. **Product name.**
+10. **Large-job cutoff** so 60/40 can be applied automatically on larger jobs. The new-vs-repeat field (`customer_relationship`) is in place.
+11. **Supplier lists:** confirm the unit on each book when the page does not print one; add further suppliers as files arrive.
 
 ## Cursor Collaboration Setup
 
@@ -276,6 +286,7 @@ Current tree (branch `scaffold/fastapi`):
 │       ├── review.py           # review flags
 │       ├── render.py           # quote PDF, branding at render time only
 │       └── intake.py           # stub
+│   └── stone/                  # stone-only product module (WS7, feat/supplier-sourcing)
 └── tests/                      # pricing, golden past quotes, tax, render, db, api, guards
 ```
 
