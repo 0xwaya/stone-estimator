@@ -13,6 +13,7 @@ from stone_estimator.pipeline.render import (
     _explicit_font_file,
     _font_file,
     _label_hex,
+    _tagline_size,
     display_website,
     load_brand_profile,
     render_quote_pdf,
@@ -47,8 +48,12 @@ def test_renders_one_page_pdf_with_config_branding(approved_quote, data_dir: Pat
     assert "Pricing" in text
     assert "PAYMENT OPTIONS" in text
     assert "Standard total" in text
-    assert "Credit card" in text
+    assert "Credit card Total $2,300.00 + 2.5% card processing fee $57.50" in text
     assert "Cash or Zelle" in text
+    assert "Deposit & payment." in text
+    assert "50% deposit ($1,150.00) due on acceptance" in text
+    assert "Test project" in text
+    assert "1 Example St" in text
     assert "Terms" in text
     assert "Example Countertops Co" in text
     assert "EX-1001" in text
@@ -239,8 +244,41 @@ def test_terms_placeholders_and_schedule_bullet(approved_quote) -> None:
     )
     text = _text(render_quote_pdf(approved_quote, brand))
     assert "Fee 2.5% is $57.50; total $2,357.50." in text
-    assert "Deposit:" in text
-    assert "Balance due after installation:" in text
+    assert "Deposit & payment." in text
+    assert "50% deposit ($1,150.00) due on acceptance" in text
+    assert "the remaining 50% ($1,150.00) is due on installation day" in text
+
+
+def test_deposit_wording_matches_the_split(example_book: PriceBook, tax_table: TaxTable) -> None:
+    brand = BrandProfile(company_name="Zephyr Slab Works")
+
+    def text_for(kind: str) -> str:
+        quote = price_quote(
+            make_request(terms_override=kind, addons={"kitchen_sink_cutout": 1}),
+            example_book,
+            tax_table,
+        ).model_copy(update={"approved": True, "quote_number": "1001"})
+        return _text(render_quote_pdf(quote, brand))
+
+    sixty = text_for("sixty_forty")
+    assert "60% deposit ($1,380.00) due on acceptance" in sixty
+    assert "the remaining 40% ($920.00) is due on installation day" in sixty
+    lump = text_for("lump_sum")
+    assert "100% ($2,300.00) is due on installation day, once installation is complete." in lump
+
+
+def test_long_tagline_shrinks_to_one_line_before_wrapping() -> None:
+    from reportlab.pdfbase import pdfmetrics
+
+    text = "Stone work, measured and installed"
+    font = "Helvetica"
+    wide = pdfmetrics.stringWidth(text, font, 11)
+    fitted = _tagline_size(text, font, wide - 8, max_size=11, min_size=9)
+    assert fitted < 11
+    assert fitted >= 9
+    assert pdfmetrics.stringWidth(text, font, fitted) <= wide - 8
+    huge = "A very long tagline " * 8
+    assert _tagline_size(huge, font, 180, max_size=11, min_size=9) == 9
 
 
 def test_footer_uses_legal_dba_when_closing_is_empty(approved_quote) -> None:

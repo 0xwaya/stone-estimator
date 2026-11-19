@@ -19,7 +19,7 @@ from xml.sax.saxutils import escape
 
 import yaml
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
@@ -422,10 +422,25 @@ def _fill(template: str, values: dict[str, str]) -> str:
 
 
 def _payment_term(quote: Quote) -> BrandTerm:
-    if not quote.payment_schedule:
-        return BrandTerm(title="Payment", body=f"Total due {money(quote.total_cents)}.")
-    parts = [f"{item.label}: {money(item.amount_cents)}" for item in quote.payment_schedule]
-    return BrandTerm(title="Payment", body="; ".join(parts) + ".")
+    """Deposit bullet in words. Amounts sit in parentheses after each percent."""
+    title = "Deposit & payment."
+    schedule = quote.payment_schedule
+    total = quote.total_cents
+    if not schedule:
+        return BrandTerm(title=title, body=f"Total due {money(total)}.")
+    if len(schedule) == 1:
+        amount = schedule[0].amount_cents
+        pct = _percent(amount, total)
+        body = f"{pct} ({money(amount)}) is due on installation day, once installation is complete."
+        return BrandTerm(title=title, body=body)
+    deposit = schedule[0].amount_cents
+    balance = schedule[-1].amount_cents
+    body = (
+        f"{_percent(deposit, total)} deposit ({money(deposit)}) due on acceptance; "
+        f"the remaining {_percent(balance, total)} ({money(balance)}) is due on "
+        "installation day, once installation is complete."
+    )
+    return BrandTerm(title=title, body=body)
 
 
 def _styles(faces: _Faces, primary: colors.Color, accent: colors.Color, label: colors.Color):
@@ -457,19 +472,19 @@ def _styles(faces: _Faces, primary: colors.Color, accent: colors.Color, label: c
         ),
         "label": ParagraphStyle(
             "q-label",
-            fontName=faces.body,
-            fontSize=7.5,
+            fontName=faces.bold,
+            fontSize=8,
             leading=10,
             textColor=label,
-            charSpace=0.8,
+            charSpace=1,
         ),
         "scope": ParagraphStyle(
             "q-scope",
-            fontName=faces.body,
+            fontName=faces.bold,
             fontSize=8,
             leading=11,
             textColor=label,
-            charSpace=0.6,
+            charSpace=1,
             spaceBefore=0,
             spaceAfter=2,
         ),
@@ -504,7 +519,7 @@ def _styles(faces: _Faces, primary: colors.Color, accent: colors.Color, label: c
             fontSize=8,
             leading=10,
             textColor=WHITE,
-            charSpace=0.7,
+            charSpace=1,
         ),
         "th-right": ParagraphStyle(
             "q-th-right",
@@ -513,7 +528,7 @@ def _styles(faces: _Faces, primary: colors.Color, accent: colors.Color, label: c
             leading=10,
             textColor=WHITE,
             alignment=TA_RIGHT,
-            charSpace=0.7,
+            charSpace=1,
         ),
         "total": ParagraphStyle(
             "q-total",
@@ -530,30 +545,6 @@ def _styles(faces: _Faces, primary: colors.Color, accent: colors.Color, label: c
             textColor=WHITE,
             alignment=TA_RIGHT,
         ),
-        "word": ParagraphStyle(
-            "q-word",
-            fontName=faces.heading,
-            fontSize=16,
-            leading=18,
-            textColor=WHITE,
-            charSpace=0.8,
-        ),
-        "word-sub": ParagraphStyle(
-            "q-word-sub",
-            fontName=faces.body,
-            fontSize=7.5,
-            leading=10,
-            textColor=accent,
-            charSpace=1.3,
-        ),
-        "tagline": ParagraphStyle(
-            "q-tagline",
-            fontName=faces.heading_italic,
-            fontSize=10,
-            leading=13,
-            textColor=accent,
-            alignment=TA_RIGHT,
-        ),
         "contact": ParagraphStyle(
             "q-contact",
             fontName=faces.body,
@@ -568,7 +559,7 @@ def _styles(faces: _Faces, primary: colors.Color, accent: colors.Color, label: c
             fontSize=8,
             leading=10,
             textColor=WHITE,
-            charSpace=1.1,
+            charSpace=1,
         ),
         "term": ParagraphStyle(
             "q-term",
@@ -588,28 +579,157 @@ def _styles(faces: _Faces, primary: colors.Color, accent: colors.Color, label: c
     }
 
 
+def _tracked_width(text: str, font: str, size: float, tracking: float) -> float:
+    if not text:
+        return 0
+    widths = [pdfmetrics.stringWidth(ch, font, size) for ch in text]
+    return sum(widths) + tracking * max(len(text) - 1, 0)
+
+
+def _tagline_size(
+    text: str, font: str, width: float, *, max_size: float = 11, min_size: float = 9
+) -> float:
+    """Largest size that fits on one line, not smaller than ``min_size``."""
+    size = max_size
+    while size > min_size and pdfmetrics.stringWidth(text, font, size) > width:
+        size -= 0.25
+    return max(min_size, size)
+
+
+class _Wordmark(Flowable):
+    """Large heading line, with the subtitle centered under it in tracked caps."""
+
+    def __init__(
+        self, line1: str, line2: str | None, heading: str, body: str, accent, size: float = 23
+    ) -> None:
+        super().__init__()
+        self.line1 = line1
+        self.line2 = line2 or ""
+        self.heading = heading
+        self.body = body
+        self.accent = accent
+        self.size = size
+        self.sub_size = 7
+        self.tracking = 3
+
+    def wrap(self, awidth: float, aheight: float) -> tuple[float, float]:
+        self.width = awidth
+        self._word_w = pdfmetrics.stringWidth(self.line1, self.heading, self.size)
+        tracking = self.tracking
+        if self.line2:
+            while (
+                tracking > 0.4
+                and _tracked_width(self.line2, self.body, self.sub_size, tracking) > awidth
+            ):
+                tracking -= 0.25
+        self._tracking = tracking
+        self._sub = None
+        self._sub_w = 0
+        self._sub_h = 0
+        if self.line2:
+            style = ParagraphStyle(
+                "q-word-sub",
+                fontName=self.body,
+                fontSize=self.sub_size,
+                leading=self.sub_size + 2,
+                textColor=self.accent,
+                alignment=TA_CENTER,
+                charSpace=tracking,
+            )
+            tracked = _tracked_width(self.line2, self.body, self.sub_size, tracking)
+            self._sub_w = min(max(self._word_w, tracked), awidth)
+            self._sub = Paragraph(_xml(self.line2), style)
+            _, self._sub_h = self._sub.wrap(self._sub_w, aheight)
+        self.height = self.size + (self._sub_h + 3 if self._sub else 2)
+        return awidth, self.height
+
+    def draw(self) -> None:
+        self.canv.setFillColor(WHITE)
+        self.canv.setFont(self.heading, self.size)
+        self.canv.drawString(0, self.height - self.size, self.line1)
+        if self._sub is None:
+            return
+        x = (self._word_w - self._sub_w) / 2
+        if x < 0:
+            x = 0
+        self._sub.drawOn(self.canv, x, 0)
+
+
+def _fit_tagline(text: str, font: str, color, width: float) -> Paragraph:
+    size = _tagline_size(text, font, width)
+    style = ParagraphStyle(
+        "q-tagline-fit",
+        fontName=font,
+        fontSize=size,
+        leading=size + 2,
+        textColor=color,
+        alignment=TA_RIGHT,
+    )
+    return Paragraph(_xml(text), style)
+
+
+def _header_columns(
+    word: str, tagline: str | None, contact: str | None, heading: str, tag_font: str, body_font: str
+) -> tuple[float, float, float]:
+    """Wordmark size and column widths. The tagline keeps enough room to stay one line."""
+    logo_w = 0.5 * inch
+    rest = CONTENT_W - logo_w
+    gap = 12
+    size = 23
+    word_w = pdfmetrics.stringWidth(word, heading, size)
+    tag_w = pdfmetrics.stringWidth(tagline, tag_font, 9) + 4 if tagline else 0
+    contact_w = pdfmetrics.stringWidth(contact, body_font, 8) if contact else 0
+    word_22 = pdfmetrics.stringWidth(word, heading, 22)
+    room = max(rest - word_22 - gap, 1.4 * inch)
+    if contact_w > room:
+        contact_w = room
+    right_need = max(tag_w, contact_w, 1.6 * inch)
+    if word_w + gap + right_need > rest:
+        size = 22
+        word_w = pdfmetrics.stringWidth(word, heading, size)
+    if word_w + gap + right_need <= rest:
+        right_w = right_need
+        left_w = rest - right_w
+    else:
+        left_w = min(word_w + 2, rest * 0.62)
+        right_w = rest - left_w
+    return size, left_w, right_w
+
+
 def _header(brand: BrandProfile, faces: _Faces, styles: dict, primary, accent, logo: Path | None):
     word = (brand.wordmark or brand.company_name).upper()
-    left: list[Flowable] = [Paragraph(_xml(word), styles["word"])]
-    if brand.wordmark_sub:
-        left.append(Paragraph(_xml(brand.wordmark_sub.upper()), styles["word-sub"]))
+    sub = brand.wordmark_sub.upper() if brand.wordmark_sub else None
+    contact = _contacts(brand)
+    size, left_w, right_w = _header_columns(
+        word, brand.tagline, contact, faces.heading, faces.heading_italic, faces.body
+    )
+    logo_w = 0.5 * inch if logo is not None else 0
+    if logo is None:
+        extra = 0.5 * inch
+        left_w += extra * 0.62
+        right_w += extra * 0.38
+    left: list[Flowable] = [_Wordmark(word, sub, faces.heading, faces.body, accent, size)]
     right: list[Flowable] = []
     if brand.tagline:
-        tagline = Paragraph(_xml(brand.tagline), styles["tagline"])
+        tagline = _fit_tagline(brand.tagline, faces.heading_italic, accent, right_w)
         right.append(_Skew(tagline) if faces.skew_tagline else tagline)
-    contact = _contacts(brand)
     if contact:
-        right.append(Paragraph(_xml(contact), styles["contact"]))
-    logo_w = 0.52 * inch if logo is not None else 0
-    rest = CONTENT_W - logo_w
+        contact_size = _tagline_size(contact, faces.body, right_w, max_size=8, min_size=7)
+        contact_style = ParagraphStyle(
+            "q-contact-fit",
+            parent=styles["contact"],
+            fontSize=contact_size,
+            leading=contact_size + 2,
+        )
+        right.append(Paragraph(_xml(contact), contact_style))
     cells: list = []
     widths: list[float] = []
     if logo is not None:
-        cells.append(Image(str(logo), width=0.46 * inch, height=0.46 * inch, kind="proportional"))
+        cells.append(Image(str(logo), width=0.42 * inch, height=0.42 * inch, kind="proportional"))
         widths.append(logo_w)
-    cells.append(_stack(left, rest * 0.56))
-    cells.append(_stack(right, rest * 0.44) if right else "")
-    widths.extend([rest * 0.56, rest * 0.44])
+    cells.append(_stack(left, left_w))
+    cells.append(_stack(right, right_w) if right else "")
+    widths.extend([left_w, right_w])
     table = Table([cells], colWidths=widths)
     table.setStyle(
         TableStyle(
@@ -641,6 +761,10 @@ def _party_columns(quote: Quote, brand: BrandProfile, styles: dict) -> Table:
     reach = _join([req.customer.email, req.customer.phone])
     if reach:
         prepared.append(reach)
+    if req.project_name:
+        prepared.append(req.project_name)
+    if req.project_address:
+        prepared.append(req.project_address)
     material_name = quote.material_name or req.material_name
     material = [material_name, req.thickness]
     by = [brand.company_name]
@@ -790,22 +914,17 @@ def _payment_box(
 ) -> Table:
     ink = colors.HexColor(_ink_hex(brand.accent_color, brand.primary_color))
     head_style = ParagraphStyle("pay-ink", parent=styles["pay-head"], textColor=ink)
-    detail_font = faces.body
 
     def detail(label: str, note: str | None) -> Paragraph:
         if not note:
             return Paragraph(_xml(label), styles["body"])
-        return Paragraph(
-            f"{_xml(label)}<br/><font name='{detail_font}' size='8' color='#4B5563'>"
-            f"{_xml(note)}</font>",
-            styles["body"],
-        )
+        return Paragraph(f"{_xml(label)} {_xml(note)}", styles["body"])
 
     fee = quote.card_fee_cents
     card = quote.card_total_cents
     if fee is not None and card is not None:
         pct = _percent(fee, quote.total_cents)
-        card_note = f"{money(quote.total_cents)} + {pct} ({money(fee)})"
+        card_note = f"Total {money(quote.total_cents)} + {pct} card processing fee {money(fee)}"
         card_amount = money(card)
     else:
         card_note = None
@@ -951,9 +1070,6 @@ def render_quote_pdf(
     )
     story.append(meta)
     story.append(HRFlowable(width="100%", thickness=0.7, color=accent, spaceBefore=2, spaceAfter=6))
-    project = _join([quote.request.project_name, quote.request.project_address], " · ")
-    if project:
-        story.append(Paragraph(_xml(project), styles["project"]))
     story.append(_party_columns(quote, brand, styles))
 
     story.extend(_section_heading("Project Scope", styles, accent))
