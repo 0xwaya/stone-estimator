@@ -68,8 +68,14 @@ def piece_sq_ft(length_in: float, depth_in: float) -> int:
 
 
 def job_sq_ft(request: QuoteRequest) -> Decimal:
+    """Whole square feet used for price and deposit rules.
+
+    Piece areas are summed, then rounded once. An override or approximate
+    square footage is rounded the same way, so 70.4 and a piece total of
+    70.4 both count as 70.
+    """
     if request.sq_ft_override is not None:
-        return Decimal(str(request.sq_ft_override))
+        return Decimal(round_sq_ft(Decimal(str(request.sq_ft_override))))
     if request.pieces:
         total = sum(
             (piece_area_sq_ft(p.length_in, p.depth_in) for p in request.pieces),
@@ -77,7 +83,7 @@ def job_sq_ft(request: QuoteRequest) -> Decimal:
         )
         return Decimal(round_sq_ft(total))
     if request.approx_sq_ft is not None:
-        return Decimal(str(request.approx_sq_ft))
+        return Decimal(round_sq_ft(Decimal(str(request.approx_sq_ft))))
     if request.approx_linear_ft is not None and request.approx_depth_in is not None:
         exact = (
             Decimal(str(request.approx_linear_ft))

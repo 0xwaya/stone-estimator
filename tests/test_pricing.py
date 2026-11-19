@@ -266,3 +266,9 @@ def test_t001_larger_job_is_strictly_over_70(t001_book: PriceBook, tax_table: Ta
     new_at_40 = quote(40, relationship="new", customer_type="contractor")
     assert new_at_70.terms_kind is TermsKind.SIXTY_FORTY
     assert new_at_40.terms_kind is TermsKind.SIXTY_FORTY
+    just_under = quote(70.4, relationship="repeat")
+    just_over = quote(70.5, relationship="repeat")
+    assert just_under.sq_ft == 70
+    assert just_under.terms_kind is TermsKind.FIFTY_FIFTY
+    assert just_over.sq_ft == 71
+    assert just_over.terms_kind is TermsKind.SIXTY_FORTY

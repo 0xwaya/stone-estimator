@@ -164,6 +164,33 @@ def test_name_match_skips_variable_fonts_and_prefers_exact_files(tmp_path: Path)
     assert display_website("http://example.com/path/") == "example.com/path"
 
 
+def test_custom_body_font_family_renders_bold_and_italic(approved_quote, tmp_path: Path) -> None:
+    regular = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    bold = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    if not regular.is_file() or not bold.is_file():
+        pytest.skip("DejaVu fonts are not installed")
+    brand_dir = tmp_path / "tenant"
+    (brand_dir / "brand").mkdir(parents=True)
+    (brand_dir / "brand" / "Body-Regular.ttf").write_bytes(regular.read_bytes())
+    (brand_dir / "brand" / "Body-Bold.ttf").write_bytes(bold.read_bytes())
+    quote = approved_quote.model_copy(
+        update={"material_note": "Offered as an equal to the specified material."}
+    )
+    brand = BrandProfile(
+        company_name="Example Countertops Co",
+        body_font_file="Body-Regular.ttf",
+        body_bold_font_file="Body-Bold.ttf",
+        closing_text="Thank you.",
+    )
+    pdf = render_quote_pdf(quote, brand, brand_dir=brand_dir)
+    assert pdf.startswith(b"%PDF")
+    assert b"Helvetica-BoldOblique" not in pdf
+    assert b"Helvetica-Oblique" not in pdf
+    text = _text(pdf)
+    assert "PREPARED FOR" in text
+    assert "Offered as an equal" in text
+
+
 def test_missing_branding_config_errors(data_dir: Path) -> None:
     with pytest.raises(RenderError):
         load_brand_profile(data_dir, "t001")  # real tenant branding is not in the repo
