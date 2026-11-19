@@ -257,6 +257,13 @@ class Quote(BaseModel):
     approved: bool = False
 
 
+class BrandTerm(BaseModel):
+    """One bullet in the quote's terms block. ``body`` may use ``{placeholders}``."""
+
+    title: str
+    body: str
+
+
 class BrandProfile(BaseModel):
     """Per-tenant branding, applied only when a quote is rendered.
 
@@ -265,6 +272,14 @@ class BrandProfile(BaseModel):
 
     company_name: str
     legal_name: str | None = None
+    wordmark: str | None = Field(
+        default=None,
+        description="Header line 1. Defaults to company_name in capitals.",
+    )
+    wordmark_sub: str | None = Field(
+        default=None,
+        description="Header line 2, small caps under the wordmark.",
+    )
     tagline: str | None = None
     logo_url: HttpUrl | None = None
     logo_path: str | None = Field(default=None, description="Local logo image (PNG/JPG)")
@@ -283,6 +298,14 @@ class BrandProfile(BaseModel):
     address: str | None = None
     quote_number_prefix: str = "Q"
     closing_text: str | None = None
+    cash_note: str | None = Field(
+        default=None,
+        description="Optional note under Cash or Zelle on the payment box.",
+    )
+    terms: list[BrandTerm] = Field(
+        default_factory=list,
+        description="Terms bullets. A payment bullet from the quote schedule is always added.",
+    )
     mark_placement: str | None = Field(
         default=None,
         description="Branding-kit slot: where a secondary mark (e.g. a chevron) sits; TBD",

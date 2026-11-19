@@ -9,8 +9,10 @@ from stone_estimator.pipeline.pricebook import PriceBook
 from stone_estimator.pipeline.pricing import price_quote
 from stone_estimator.pipeline.render import (
     RenderError,
+    _contrast,
     _explicit_font_file,
     _font_file,
+    _label_hex,
     display_website,
     load_brand_profile,
     render_quote_pdf,
@@ -36,9 +38,27 @@ def test_renders_one_page_pdf_with_config_branding(approved_quote, data_dir: Pat
     reader = PdfReader(BytesIO(pdf))
     assert len(reader.pages) == 1
     text = _text(pdf)
+    assert "EXAMPLE COUNTERTOPS" in text
+    assert "SAMPLE STUDIO" in text
+    assert "Countertop Quote" in text
+    assert "PREPARED FOR" in text
+    assert "PREPARED BY" in text
+    assert "Project Scope" in text
+    assert "Pricing" in text
+    assert "PAYMENT OPTIONS" in text
+    assert "Standard total" in text
+    assert "Credit card" in text
+    assert "Cash or Zelle" in text
+    assert "Terms" in text
     assert "Example Countertops Co" in text
     assert "EX-1001" in text
     assert "$2,300.00" in text  # 40 x 55.00 + 100.00 cutout
+    assert "$57.50" in text  # 2.5% card fee
+    assert "$2,357.50" in text
+    assert "example.com" in text
+    assert "https://" not in text
+    assert "Thank you for the opportunity." in text
+    assert "Example Countertops LLC" not in text
 
 
 def test_branding_comes_only_from_the_profile(approved_quote) -> None:
@@ -144,7 +164,7 @@ def test_example_brand_falls_back_without_fonts_and_draws_a_logo(
     assert "example.com" in text
     assert "https://" not in text
     assert "Example Countertops LLC" not in text
-    assert "100 Example Ave" in text
+    assert "PAYMENT OPTIONS" in text
     assert b"Helvetica-BoldOblique" not in pdf
 
 
@@ -189,6 +209,90 @@ def test_custom_body_font_family_renders_bold_and_italic(approved_quote, tmp_pat
     text = _text(pdf)
     assert "PREPARED FOR" in text
     assert "Offered as an equal" in text
+
+
+def test_scope_uses_areas_and_notes(example_book: PriceBook, tax_table: TaxTable) -> None:
+    quote = price_quote(
+        make_request(
+            sq_ft_override=None,
+            notes="Remove the old tops.",
+            pieces=[
+                {"area": "Kitchen", "label": "Perimeter", "length_in": 120, "depth_in": 26},
+                {"area": "Bath", "label": "Vanity", "length_in": 48, "depth_in": 22},
+            ],
+        ),
+        example_book,
+        tax_table,
+    ).model_copy(update={"approved": True, "quote_number": "1001"})
+    text = _text(render_quote_pdf(quote, BrandProfile(company_name="Zephyr Slab Works")))
+    assert "KITCHEN COUNTERTOPS" in text
+    assert "BATH COUNTERTOPS" in text
+    assert "Perimeter" in text
+    assert "Vanity" in text
+    assert "Remove the old tops." in text
+
+
+def test_terms_placeholders_and_schedule_bullet(approved_quote) -> None:
+    brand = BrandProfile(
+        company_name="Zephyr Slab Works",
+        terms=[{"title": "Cards", "body": "Fee {card_fee_pct} is {card_fee}; total {card_total}."}],
+    )
+    text = _text(render_quote_pdf(approved_quote, brand))
+    assert "Fee 2.5% is $57.50; total $2,357.50." in text
+    assert "Deposit:" in text
+    assert "Balance due after installation:" in text
+
+
+def test_footer_uses_legal_dba_when_closing_is_empty(approved_quote) -> None:
+    brand = BrandProfile(
+        company_name="Zephyr Slab Works",
+        legal_name="Zephyr Holdings LLC",
+        contact_phone="(555) 010-0000",
+        contact_email="quotes@example.com",
+        website="https://example.com/",
+    )
+    text = _text(render_quote_pdf(approved_quote, brand))
+    assert "Zephyr Holdings LLC" in text
+    assert "dba" in text
+    assert "example.com" in text
+    assert "https://" not in text
+
+
+def test_light_accent_is_darkened_for_labels() -> None:
+    darkened = _label_hex("#F6E27A", "#1F2937")
+    assert darkened != "#F6E27A"
+    assert _contrast(darkened, "#FFFFFF") >= 4.5
+    assert _label_hex("#B45309", "#1F2937").upper() == "#B45309"
+
+
+def test_later_page_repeats_the_footer(example_book: PriceBook, tax_table: TaxTable) -> None:
+    items = [
+        {"description": f"Extra line {index:02d}", "qty": 1, "unit_price_cents": 100}
+        for index in range(28)
+    ]
+    quote = price_quote(
+        make_request(custom_items=items),
+        example_book,
+        tax_table,
+    ).model_copy(update={"approved": True, "quote_number": "1001"})
+    brand = BrandProfile(company_name="Zephyr Slab Works", closing_text="Thank you.")
+    pdf = render_quote_pdf(quote, brand)
+    reader = PdfReader(BytesIO(pdf))
+    assert len(reader.pages) >= 2
+    assert "Thank you." in (reader.pages[0].extract_text() or "")
+    assert "Thank you." in (reader.pages[-1].extract_text() or "")
+
+
+def test_tax_row_appears_only_when_taxed(example_book: PriceBook, tax_table: TaxTable) -> None:
+    taxed = price_quote(
+        make_request(business_fixture=True, project_county="Hamilton"),
+        example_book,
+        tax_table,
+    ).model_copy(update={"approved": True, "quote_number": "1001"})
+    text = _text(render_quote_pdf(taxed, BrandProfile(company_name="Zephyr Slab Works")))
+    assert "Sales tax" in text
+    assert "Subtotal" in text
+    assert taxed.tax_cents > 0
 
 
 def test_missing_branding_config_errors(data_dir: Path) -> None:
