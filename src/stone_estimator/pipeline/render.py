@@ -5,6 +5,7 @@ from that tenant's branding config at render time. The rest of the pipeline is b
 this is the only module that reads a BrandProfile.
 """
 
+import re
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -16,6 +17,8 @@ from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from stone_estimator.pipeline.models import BrandProfile, Quote
@@ -24,6 +27,64 @@ from stone_estimator.pipeline.pricebook import tenant_dir
 
 class RenderError(RuntimeError):
     """The quote can't be rendered (for example, it isn't approved)."""
+
+
+def _font_key(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]", "", name)[:40] or "brand"
+    return f"brand-{cleaned}"
+
+
+def _normalize_font_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.casefold())
+
+
+def _font_file(brand_dir: Path | None, font_name: str | None) -> Path | None:
+    """Find a TTF/OTF next to the branding file whose name matches the profile."""
+    if brand_dir is None or not font_name:
+        return None
+    needle = _normalize_font_name(font_name)
+    if not needle:
+        return None
+    folders = [brand_dir / "brand", brand_dir]
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        matches = [*folder.glob("*.ttf"), *folder.glob("*.otf"), *folder.glob("*.TTF")]
+        for path in sorted(matches):
+            stem = _normalize_font_name(path.stem)
+            if needle in stem:
+                return path
+    return None
+
+
+def _usable_font(font_name: str | None, brand_dir: Path | None, fallback: str) -> str:
+    """Register the tenant font, or return a built-in face when it cannot be used."""
+    path = _font_file(brand_dir, font_name)
+    if path is None or font_name is None:
+        return fallback
+    key = _font_key(font_name)
+    try:
+        if key not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(key, str(path)))
+        pdfmetrics.getFont(key)
+        return key
+    except Exception:
+        return fallback
+
+
+def _resolve_logo(logo_path: str | None, brand_dir: Path | None) -> Path | None:
+    if not logo_path:
+        return None
+    raw = Path(logo_path)
+    candidates = [raw] if raw.is_absolute() else []
+    if brand_dir is not None and not raw.is_absolute():
+        candidates.extend([brand_dir / raw, brand_dir / "brand" / raw.name])
+    elif raw.is_absolute():
+        candidates = [raw]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
 
 
 def load_brand_profile(data_dir: Path, tenant_id: str) -> BrandProfile:
@@ -48,24 +109,45 @@ def _qty(value: float) -> str:
     return f"{int(value)}" if float(value).is_integer() else f"{value:g}"
 
 
-def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = False) -> bytes:
+def render_quote_pdf(
+    quote: Quote,
+    brand: BrandProfile,
+    allow_draft: bool = False,
+    brand_dir: Path | None = None,
+) -> bytes:
     """Render a quote to PDF bytes using the tenant's BrandProfile.
 
     Refuses an unapproved quote unless ``allow_draft`` is set, in which case the page is
     marked DRAFT. Internal cost build-up is never rendered.
+
+    ``brand_dir`` is the tenant directory that holds ``branding.yaml``. Fonts and
+    the logo are read from ``brand_dir/brand`` when the profile names them. A missing
+    or unloadable font falls back to Helvetica. Nothing about a real shop is hardcoded.
     """
     if not quote.approved and not allow_draft:
         raise RenderError("quote is not approved")
 
     primary = colors.HexColor(brand.primary_color)
     accent = colors.HexColor(brand.accent_color)
+    heading_face = _usable_font(brand.heading_font, brand_dir, "Helvetica")
+    body_face = _usable_font(brand.body_font, brand_dir, "Helvetica")
+    bold_face = "Helvetica-Bold" if body_face == "Helvetica" else body_face
     styles = getSampleStyleSheet()
-    body = ParagraphStyle("body", parent=styles["BodyText"], fontSize=9, leading=12)
-    small = ParagraphStyle("small", parent=body, fontSize=8, leading=10, textColor=accent)
-    heading = ParagraphStyle(
-        "heading", parent=styles["Heading1"], fontSize=18, textColor=colors.white, spaceAfter=0
+    body = ParagraphStyle(
+        "body", parent=styles["BodyText"], fontName=body_face, fontSize=9, leading=12
     )
-    tagline = ParagraphStyle("tagline", parent=body, textColor=colors.white)
+    small = ParagraphStyle(
+        "small", parent=body, fontName=body_face, fontSize=8, leading=10, textColor=accent
+    )
+    heading = ParagraphStyle(
+        "heading",
+        parent=styles["Heading1"],
+        fontName=heading_face,
+        fontSize=18,
+        textColor=accent,
+        spaceAfter=0,
+    )
+    tagline = ParagraphStyle("tagline", parent=body, fontName=heading_face, textColor=accent)
     section = ParagraphStyle(
         "section", parent=styles["Heading3"], fontSize=10, textColor=primary, spaceBefore=8
     )
@@ -94,8 +176,9 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
         contact = " · ".join(x for x in (contact, _xml(str(brand.website))) if x)
     header_right = [Paragraph(contact, ParagraphStyle("hc", parent=tagline, alignment=TA_RIGHT))]
     logo_cell = ""
-    if brand.logo_path and Path(brand.logo_path).is_file():
-        logo_cell = Image(brand.logo_path, width=0.8 * inch, height=0.8 * inch, kind="proportional")
+    logo = _resolve_logo(brand.logo_path, brand_dir)
+    if logo is not None:
+        logo_cell = Image(str(logo), width=0.8 * inch, height=0.8 * inch, kind="proportional")
     header = Table(
         [[logo_cell, header_left, header_right]],
         colWidths=[0.95 * inch, width * 0.5, width - 0.95 * inch - width * 0.5],
@@ -179,12 +262,12 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
     lt.setStyle(
         TableStyle(
             [
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTNAME", (0, 0), (-1, 0), bold_face),
                 ("FONTSIZE", (0, 0), (-1, -1), 9),
                 ("TEXTCOLOR", (0, 0), (-1, 0), primary),
                 ("LINEBELOW", (0, 0), (-1, 0), 0.75, accent),
                 ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-                ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+                ("FONTNAME", (0, -1), (-1, -1), bold_face),
                 ("LINEABOVE", (0, -1), (-1, -1), 0.75, accent),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ]
@@ -211,18 +294,20 @@ def render_quote_pdf(quote: Quote, brand: BrandProfile, allow_draft: bool = Fals
     if quote.valid_through:
         story.append(Spacer(1, 6))
         story.append(Paragraph(f"Valid through {quote.valid_through:%b %d, %Y}.", body))
-    if brand.closing_text:
-        story.append(Spacer(1, 10))
-        story.append(Paragraph(_xml(brand.closing_text), body))
 
-    footer_parts = (brand.legal_name or brand.company_name, brand.address)
-    footer_text = " · ".join(x for x in footer_parts if x)
+    footer_face = body_face if body_face != "Helvetica" else "Helvetica"
+    footer_line = brand.closing_text or ""
+    address_bits = (brand.legal_name or brand.company_name, brand.address)
+    address_line = " · ".join(bit for bit in address_bits if bit)
 
     def _footer(canvas, _doc) -> None:
         canvas.saveState()
-        canvas.setFont("Helvetica", 7)
         canvas.setFillColor(accent)
-        canvas.drawString(doc.leftMargin, 0.4 * inch, footer_text)
+        canvas.setFont(footer_face, 8)
+        if footer_line:
+            canvas.drawString(doc.leftMargin, 0.48 * inch, footer_line)
+        canvas.setFont(footer_face, 7)
+        canvas.drawString(doc.leftMargin, 0.32 * inch, address_line)
         if not quote.approved:
             canvas.setFont("Helvetica-Bold", 60)
             canvas.setFillColor(colors.Color(0.8, 0.1, 0.1, alpha=0.12))

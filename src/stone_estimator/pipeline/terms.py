@@ -91,7 +91,12 @@ def _is_large_job(
     large_job_min_sq_ft: float | None,
     large_job_min_cents: int | None,
 ) -> bool:
-    if large_job_min_sq_ft is not None and sq_ft >= large_job_min_sq_ft:
+    """A job is large when size is strictly over the configured cutoff.
+
+    ``large_job_min_sq_ft`` is exclusive: 70 means 71 and above are large and
+    exactly 70 is not. ``large_job_min_cents`` stays inclusive (``>=``).
+    """
+    if large_job_min_sq_ft is not None and sq_ft > large_job_min_sq_ft:
         return True
     if large_job_min_cents is not None and total_cents >= large_job_min_cents:
         return True
@@ -118,14 +123,21 @@ def select_terms_for_job(
 
     Confirmed rules (Edward, Nov 18, 2026), applied to every quote:
 
-    - sq_ft <= small_job_max_sq_ft -> lump sum (jobs of 10 sq ft or less)
-    - new contractor -> 60/40
-    - larger job (sq_ft or dollars at or above the tenant cutoff) -> 60/40
-    - repeat customer -> 50/50
-    - otherwise 50/50 (including a missing new/repeat value, so past quotes stay put)
+    Precedence, first match wins:
 
-    ``large_job_min_sq_ft`` / ``large_job_min_cents`` stay None until the cutoff
-    is set. Use ``terms_flags_for_job`` for the review flag that raises then.
+    1. sq_ft <= small_job_max_sq_ft -> lump sum (jobs of 10 sq ft or less).
+       This beats a new contractor and a larger job.
+    2. new contractor -> 60/40, whatever the size (once it is over the lump-sum cap).
+    3. larger job -> 60/40. Square feet are strictly greater than
+       ``large_job_min_sq_ft`` (exactly that number is not large). Dollars are
+       ``total_cents >= large_job_min_cents``. A repeat customer on a larger
+       job gets 60/40 here, not 50/50.
+    4. otherwise 50/50. That is the repeat-customer split, and also the
+       default when new vs repeat was not set.
+
+    When both large-job fields are None, the larger-job rule is off.
+    ``terms_flags_for_job`` then flags a quote where that cutoff could change
+    50/50 vs 60/40.
     """
     if _is_lump_sum(sq_ft, small_job_max_sq_ft):
         return LUMP_SUM

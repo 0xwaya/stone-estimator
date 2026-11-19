@@ -12,7 +12,7 @@ Built with **Python 3.12+ and FastAPI** (a Next.js app was considered and droppe
 
 Status (Nov 19, 2026): the pricing engine, tax treatment, deposit terms, Corian rule, quote PDF, tenant-scoped database, API keys, and quote save/approve/PDF routes are implemented and tested. The shop-facing pages are live at [https://stone-estimator.vercel.app](https://stone-estimator.vercel.app) (`/` and `/estimate`). The estimate form takes every dimension in inches, converts to square feet, and fills the installed price from the tenant price book. Supplier good/better/best totals appear only when that tenant's catalogs are available: from Postgres if they have been imported, otherwise from `STONE_ESTIMATOR_DATA_DIR`. Production has no hosted database yet, and the private supplier YAML is not on Vercel, so those options stay empty until the import below is run. `POST /v1/estimate/check` still prices without saving and without an API key. Paste-intake (`parse_intake`) is still a stub.
 
-> **Tax logic: CPA must confirm before it ships. Not tax or legal advice.** See [docs/production-plan.md#sales-tax](docs/production-plan.md#sales-tax).
+Sales-tax treatment is in [docs/production-plan.md#sales-tax](docs/production-plan.md#sales-tax). Rates come from `data/tax/rates.yaml`.
 
 - Build instructions for coding agents: [HANDOFF.md](HANDOFF.md)
 - Coordination board: [STATUS.md](STATUS.md)
@@ -117,7 +117,7 @@ ruff format --check .
 ├── alembic.ini, migrations/        # database migrations
 ├── data/
 │   ├── branding/kit-placeholder.yaml   # branding-kit slots (kit not located yet)
-│   ├── tax/rates.yaml                  # state/county sales-tax rates (CPA to confirm)
+│   ├── tax/rates.yaml                  # state/county sales-tax rates
 │   └── tenants/<id>/                   # pricebook.yaml (+ branding.yaml for the fake tenant)
 ├── HANDOFF.md, STATUS.md, docs/production-plan.md
 ├── pyproject.toml                  # pinned dependencies, ruff and pytest config

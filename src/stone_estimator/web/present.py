@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from stone_estimator.api.estimate import CheckResponse
 from stone_estimator.pipeline.models import ReviewFlag, TermsKind
-from stone_estimator.pipeline.tax import CPA_NOTE
 from stone_estimator.pipeline.terms import TEMPLATES, payment_schedule
 from stone_estimator.stone.merge import BALLPARK_DISCLAIMER
 
@@ -21,7 +20,6 @@ _HIDDEN_CODES = {
     "sourcing_unit_assumed",
     "sourcing_price_stale",
     "sourcing_ballpark",
-    "cpa_review_pending",
 }
 _HIDDEN_PHRASES = (
     "representative cost",
@@ -170,14 +168,8 @@ def present_check(response: CheckResponse) -> dict:
         card_fee = format_cents(response.card_option.fee_cents)
         card_total = format_cents(response.card_option.total_cents)
     tax_note = None
-    saw_cpa = any(flag.code == "cpa_review_pending" for flag in response.warnings)
-    if budget is not None:
-        saw_cpa = saw_cpa or any(
-            flag.code == "cpa_review_pending" for option in budget.options for flag in option.flags
-        )
     if response.tax is not None:
         tax_note = response.tax.note
-        saw_cpa = True
         treatment = response.tax.treatment
         if treatment is not None and treatment.value == "needs_review":
             already = any("needs review" in str(item["message"]).lower() for item in review)
@@ -189,7 +181,6 @@ def present_check(response: CheckResponse) -> dict:
                         "needs_review": True,
                     }
                 )
-    cpa_note = CPA_NOTE if saw_cpa else None
     return {
         "stage": "Preliminary" if response.stage.value == "preliminary" else "Final",
         "sq_ft": _sq_ft(response.sq_ft),
@@ -209,5 +200,4 @@ def present_check(response: CheckResponse) -> dict:
         "notes": notes,
         "blocks_approval": response.blocks_approval,
         "tax_note": tax_note,
-        "cpa_note": cpa_note,
     }

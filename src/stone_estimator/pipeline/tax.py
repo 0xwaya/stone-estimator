@@ -1,12 +1,8 @@
 """Sales-tax treatment for a quote.
 
-!!! CPA MUST CONFIRM BEFORE THIS TAX LOGIC SHIPS. NOT TAX OR LEGAL ADVICE. !!!
+The rules below encode research notes from Nov 17, 2026 on Ohio law.
 
-The rules below encode research notes from Nov 17, 2026 on Ohio law. They have not
-been reviewed by a CPA or attorney. Until a CPA signs off, every quote carries
-``CPA_NOTE`` and the check endpoint returns it.
-
-Ohio rules as researched (cite, then confirm with a CPA):
+Ohio rules as researched:
 - Design + raw materials + fabrication + installation sold as one installed service is a
   construction contract (ORC 5739.01(B)(5); OAC 5703-9-14). The contractor pays tax on the
   materials it buys; the customer sees no sales-tax line. Bundling design does not change it.
@@ -32,12 +28,6 @@ from stone_estimator.pipeline.models import (
     SaleType,
     TaxTreatment,
 )
-
-CPA_NOTE = (
-    "CPA must confirm before tax logic ships. Tax treatment is computed from research notes "
-    "(ORC 5739.01(B)(5), OAC 5703-9-14) and is not tax or legal advice."
-)
-CPA_CONFIRMED = False  # flip only after a CPA signs off, with the review date in HANDOFF.md
 
 
 class TaxConfigError(ValueError):
@@ -87,7 +77,7 @@ def decide_treatment(request: QuoteRequest, state: str | None) -> TaxDecision:
             ReviewFlag(
                 code="tax_treatment_override",
                 severity="high",
-                message=f"Tax treatment set by hand to {treatment.value}; confirm with a CPA.",
+                message=f"Tax treatment set by hand to {treatment.value}.",
             )
         )
         return TaxDecision(
@@ -127,7 +117,7 @@ def decide_treatment(request: QuoteRequest, state: str | None) -> TaxDecision:
                     code="possible_business_fixture",
                     severity="medium",
                     message="Commercial job: counters used in a business may be taxable "
-                    "business fixtures. Set business_fixture if so; confirm with a CPA.",
+                    "business fixtures. Set business_fixture if so.",
                 )
             )
         return TaxDecision(

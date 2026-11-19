@@ -79,8 +79,9 @@ CASES: list[dict[str, Any]] = [
         "tax": 0,
         "total": 950_600,
         "card_total": 988_624,
-        "schedule": [475_300, 475_300],
-        "terms": TermsKind.FIFTY_FIFTY,
+        # 78 sq ft is over the 70 sq ft cutoff, so the deposit is 60/40.
+        "schedule": [570_360, 380_240],
+        "terms": TermsKind.SIXTY_FORTY,
     },
     {
         "id": "Q-1049-v4",  # Method B two-slab backup version (on hold, kept as -v4)
@@ -158,8 +159,10 @@ CASES: list[dict[str, Any]] = [
         "tax": 0,
         "total": 729_600,
         "card_total": None,
-        "schedule": [364_800, 364_800],
-        "terms": TermsKind.FIFTY_FIFTY,
+        # 96 sq ft is over the 70 sq ft cutoff. Relationship is unset, so the
+        # larger-job rule (not the new-contractor rule) makes this 60/40.
+        "schedule": [437_760, 291_840],
+        "terms": TermsKind.SIXTY_FORTY,
     },
     {
         "id": "Q-1052",  # commercial OH, contractor, Corian spec -> Carrara-look quartz, 7 sq ft
@@ -225,7 +228,7 @@ def test_past_quote_reproduces_to_the_cent(
 def test_q1047_legacy_tax_line_is_flagged(t001_book: PriceBook, tax_table: TaxTable) -> None:
     """Q-1047 showed a 7.8% tax line on an installed residential job. Under the researched
     construction-contract rule there would be no tax line, so reproducing it needs a hand
-    override, which raises a high-severity flag for CPA review."""
+    override, which raises a high-severity flag."""
     case = CASES[0]
     quote = price_quote(req(**case["request"]), t001_book, tax_table)
     assert quote.tax_treatment is TaxTreatment.RETAIL_SALE

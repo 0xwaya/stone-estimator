@@ -19,21 +19,19 @@ Still required before the Dec 28, 2026 launch. Edward has to do the items marked
 2. **Edward:** Run the catalog import against the private `STONE_ESTIMATOR_DATA_DIR` for tenant `t001`. Until then, good/better/best stays empty in production. The price-book sell rate for `t001` already loads from the repo without this step.
 3. **Edward:** Optional `STONE_ESTIMATOR_DEFAULT_TENANT=t001`. Until then the form opens on the `example` demo book (test rates, 2.5% card fee). `t001` is in the menu.
 4. **Edward:** Create an API key (`python -m stone_estimator.keys create --tenant t001`) after the database exists. Saving and PDF need it.
-5. **Edward:** Set the larger-job cutoff (`terms.large_job_min_sq_ft` or `large_job_min_cents`). It is still null, so quotes that could be 50/50 or 60/40 stay `needs_review: large-job cutoff unset`.
-6. **Edward:** Confirm `data/tenants/t001/pricebook.yaml` (`confirmed_by_owner` is still false). Marble band, Chevron, tear-out, edge upgrades, and backsplash prices are still missing.
-7. CPA sign-off before tax copy is treated as final. Branding kit still not located. Stripe payment links are not built. Paste-intake is still a stub. Drawings stay deferred.
+5. **Edward:** Confirm `data/tenants/t001/pricebook.yaml` (`confirmed_by_owner` is still false). The larger-job cutoff is set: strictly over 70 sq ft. Marble band, Chevron, tear-out, edge upgrades, and backsplash prices are still missing.
+6. Put the real tenant's `branding.yaml`, logo PNG, and TTF files in `STONE_ESTIMATOR_DATA_DIR/tenants/t001/` (and `brand/`). The PDF uses them and falls back to Helvetica when a font file is missing. Stripe payment links are not built. Paste-intake is still a stub. Drawings stay deferred.
 
 Prioritized upgrade plan (after this branch):
 
 | Order | Work | Who |
 |---|---|---|
 | 1 | Hosted Postgres, migrations, catalog import, API key, default tenant | Edward, steps above |
-| 2 | Confirm the t001 price book and set the large-job cutoff | Edward |
+| 2 | Confirm the t001 price book. Larger-job cutoff is set at strictly over 70 sq ft | Edward confirms the book |
 | 3 | Stripe card link that charges the displayed card total (cash/Zelle stays the base price) | Code, after the database exists |
-| 4 | Tenant branding file outside the repo, applied only at PDF render | Edward provides the file |
+| 4 | Drop the real tenant's branding.yaml, logo, and fonts into the private data dir | Edward |
 | 5 | Marble band, Chevron, backsplash / edge / tear-out prices | Edward, then data |
-| 6 | CPA confirmation, then `CPA_CONFIRMED` | Edward + CPA |
-| 7 | Paste intake (`parse_intake`) with confirmation before pricing | Code |
+| 6 | Paste intake (`parse_intake`) with confirmation before pricing | Code |
 | Later | Drawings, slab layout, email, general-contractor trades | After Dec 28 |
 
 Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, `done`.
@@ -41,7 +39,7 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 | WS | Workstream | Branch | Owner (agent) | Status | Issue | Last update (ET) | Notes |
 |---|---|---|---|---|---|---|---|
 | WS1 | Intake API | `feat/intake` | | open | | | `parse_intake` still a stub |
-| WS2 | Pricing and review | `scaffold/fastapi` | 0xwaya Bot | ready for review | | Nov 17, 2026 | Rate + cost-plus pricing, dated price lists, overrides, tax treatment, review flags. 8 past quotes reproduced to the cent; 3 xfail with reasons. Tax: CPA must confirm before it ships |
+| WS2 | Pricing and review | `scaffold/fastapi` | 0xwaya Bot | ready for review | | Nov 17, 2026 | Rate + cost-plus pricing, dated price lists, overrides, tax treatment, review flags. 8 past quotes reproduced to the cent; 3 xfail with reasons |
 | WS3 | PDF render | `scaffold/fastapi` | 0xwaya Bot | ready for review | | Nov 17, 2026 | ReportLab; branding only from the tenant's branding config at render time; refuses unapproved quotes |
 | WS4 | Platform: tenants, persistence, auth, API | `feat/quote-lifecycle` | 0xwaya Bot | ready for review | | Nov 18, 2026 | API keys hashed with sha256 and shown once. Quote save, list, get, approve, and PDF. `/health` and `/v1/estimate/check` stay session-free. Dockerfile still open |
 | WS5 | Tests and CI | `feat/ci` | | open | | | Suite green locally (ruff + pytest); CI workflow unchanged |
@@ -59,7 +57,7 @@ Two products on one shared engine, not two codebases. The shared core is tenants
 ## Done on Nov 18, 2026
 
 - Quote lifecycle API and per-tenant API keys (`feat/quote-lifecycle`): `POST/GET /v1/quotes`, approve, PDF, sha256 keys, Alembic migration with forced RLS on `api_keys`.
-- Urban Stone card fee set to 3% (300 bps) and deposit rules recorded in that tenant's price book (10 sq ft or less is lump sum; repeat customers 50/50; new contractors or larger jobs 60/40). Those terms apply to every quote. `customer_relationship` (new/repeat) is on the estimate input; `large_job_min_sq_ft` stays null and raises `needs_review: large-job cutoff unset` when it matters.
+- Card fee set to 3% (300 bps) on the first tenant's price book and deposit rules recorded there (10 sq ft or less is lump sum; repeat customers 50/50; new contractors or larger jobs 60/40). Those terms apply to every quote. `customer_relationship` (new/repeat) is on the estimate input. The larger-job cutoff is strictly over 70 sq ft (Edward, Nov 19, 2026). A repeat customer over that cutoff is 60/40.
 - Supplier sourcing started on `feat/supplier-sourcing` (local, not pushed): stone module, five slab-list adapters, three-option budgets, tests on synthetic fixtures. Real catalogs live only under the private data directory.
 - The November 2025 CitiQuartz price lists stay as the price reference and remain in the budget tiers, labeled only as CitiQuartz, with the possibly-understated caveat and no automatic adjustment.
 - Supplier lists are merged, not winner-takes-all. Every active catalog contributes; the same stone from two suppliers stays two entries, linked by a normalized `match_key`, each with its own price. Budget options are ballpark figures (prices subject to change; confirm with the supplier) and cite the exact printed color name, list, and page, plus `also_available_from`. Tier assignment uses each entry's own price. Cost terciles are used on the merged pool so supplier group letters are not mixed.
@@ -72,14 +70,14 @@ Two products on one shared engine, not two codebases. The shared core is tenants
 - Daltile duplicate codes with different prices keep the highest price (likely the most recent); the other price is stored in an internal note.
 - A missing slab size is left blank and is not guessed. Per-sq-ft items without a size stay in the tiers. Per-slab items without a size are flagged `needs_size_from_rep`, listed in `tenants/<id>/needs-size.csv` for the sales rep, and raise `needs_review: slab size unknown, confirm with sales rep` when that stone is cited on an estimate.
 
-- Docs aligned on Python + FastAPI; tax section with CPA flag; branding-kit placeholder.
+- Docs aligned on Python + FastAPI; branding-kit placeholder.
 - First tenant's price book imported from Stone Bot's price lists (`data/tenants/t001/pricebook.yaml`, unconfirmed).
 - Ohio tax treatment and Q4 2026 county rates (`data/tax/rates.yaml`).
 - Postgres row-level security on tenant-scoped tables (`feat/postgres-rls`).
 
 ## Waiting on Edward
 
-Hosted Postgres (Supabase or Neon) and the two database URLs · `alembic upgrade head` · catalog import for `t001` · API key · optional `STONE_ESTIMATOR_DEFAULT_TENANT=t001` · large-job (60/40) size or dollar cutoff · confirm the t001 price book · Chevron category and price · marble band · branding kit location · CPA review · county coverage · which of the two November 2025 CitiQuartz sheets is current (the non-copy file is the active import for now) · whether to apply a CitiQuartz price adjustment (left at 0; flagged as possibly understated).
+Hosted Postgres (Supabase or Neon) and the two database URLs · `alembic upgrade head` · catalog import for `t001` · API key · optional `STONE_ESTIMATOR_DEFAULT_TENANT=t001` · confirm the t001 price book · Chevron category and price · marble band · real tenant logo and font files in the private data dir · county coverage · which of the two November 2025 CitiQuartz sheets is current (the non-copy file is the active import for now) · whether to apply a CitiQuartz price adjustment (left at 0; flagged as possibly understated).
 
 The app host is Vercel (https://stone-estimator.vercel.app, from `main`). The database host is still open. Exact commands are in [README.md](README.md) and [docs/production-plan.md](docs/production-plan.md#catalog-import-runbook).
 

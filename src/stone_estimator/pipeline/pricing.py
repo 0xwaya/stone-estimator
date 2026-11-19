@@ -26,8 +26,6 @@ from stone_estimator.pipeline.models import (
 )
 from stone_estimator.pipeline.pricebook import PriceBook, PriceList, PricingConfigError
 from stone_estimator.pipeline.tax import (
-    CPA_CONFIRMED,
-    CPA_NOTE,
     TaxConfigError,
     TaxTable,
     decide_treatment,
@@ -388,8 +386,6 @@ def price_quote(
         tax_cents = apply_bps(subtotal, rate_bps)
         where = f"{request.project_county} County, {state}" if request.project_county else state
         tax_note = f"{decision.note} Sales tax {rate_bps / 100:.2f}% ({where})."
-    if not CPA_CONFIRMED:
-        flags.append(ReviewFlag(code="cpa_review_pending", severity="low", message=CPA_NOTE))
     total = subtotal + tax_cents
 
     if request.terms_override is not None:

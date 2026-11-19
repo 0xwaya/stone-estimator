@@ -79,7 +79,7 @@ intake -> pricing -> review -> branded PDF
 
 ### Business rules
 
-- **Deposit:** these terms apply to every quote (Edward, Nov 18, 2026): **lump sum on completion for jobs of 10 sq ft or less**; **50/50 for a repeat customer**; **60/40 for a new contractor or a larger job**. The large-job cutoff is still unset (`large_job_min_sq_ft` / `large_job_min_cents` stay null); the engine then raises `needs_review: large-job cutoff unset` when that cutoff could change the split. New vs repeat is `QuoteRequest.customer_relationship`; `customer_type` is the contractor flag (and is also used for tax).
+- **Deposit:** these terms apply to every quote, first match wins: **lump sum on completion for jobs of 10 sq ft or less**; **60/40 for a new contractor**; **60/40 for a larger job** (rounded sq ft strictly greater than `large_job_min_sq_ft`; the first tenant is 70, so 71 and above); **50/50 otherwise**, including a repeat customer at 70 sq ft. A repeat customer over the cutoff is 60/40 because the larger-job rule comes before the 50/50 default. New vs repeat is `QuoteRequest.customer_relationship`; `customer_type` is the contractor flag (and is also used for tax). A tenant that still leaves both large-job fields null is flagged `needs_review: large-job cutoff unset` when that cutoff could change the split.
 - **Payment:** cash or Zelle is the preferred method and is quoted at the base price. There is no cash discount. A card fee applies only when the customer pays through a Stripe payment link with a card. The fee rate is a tenant setting. Visa caps credit-card surcharges at 3% and debit cards can't be surcharged; the engine flags any rate above 3%. First tenant: 3%, set Nov 18, 2026.
 - **Sales tax:** see [Sales tax](#sales-tax). Rates come from data; nothing is hardcoded.
 - **Sealing:** natural stone only, never quartz.
@@ -114,9 +114,7 @@ Drawing takeoff and layout input (deferred), slab layout, sending email, collect
 
 ## Sales tax
 
-> **CPA must confirm before tax logic ships. This is not tax or legal advice.** The same flag is in `src/stone_estimator/pipeline/tax.py`, and every quote and check response carries it until a CPA signs off.
-
-Ohio rules as researched on Nov 17, 2026:
+Ohio rules as researched on Nov 17, 2026. Quotes are not held for a tax reviewer.
 
 | Sale | Treatment | Quote shows |
 |---|---|---|
@@ -130,11 +128,13 @@ Ohio rules as researched on Nov 17, 2026:
 - **Deposit cap:** ORC 4722 limits deposits on residential contracts over $25,000 to 10%, or up to 75% of special-order items. The engine raises a high-severity flag when a schedule exceeds it.
 - **Right to cancel:** ORC 1345.22 gives a 3-day right to cancel for contracts signed at the customer's home. The engine adds a reminder on Ohio residential jobs.
 - **Rates (Q4 2026, no change announced for Jan 1, 2027):** Ohio state 5.75%; combined Hamilton 7.80%, Butler 6.50%, Clermont 6.75%, Warren 7.25%, Montgomery 7.50%. Kentucky 6%, Indiana 7%. Stored in `data/tax/rates.yaml`.
-- **Past quotes:** one past Ohio residential installed quote showed a 7.8% tax line. Under the construction-contract rule it would show none; the regression test reproduces it only with a per-job tax override, which raises a review flag. Ask the CPA.
+- **Past quotes:** one past Ohio residential installed quote showed a 7.8% tax line. Under the construction-contract rule it would show none; the regression test reproduces it only with a per-job tax override, which raises a review flag.
 
 ## Branding kit (placeholder)
 
-A product branding kit (logo, colors, typography, chevron mark placement) is planned but **not located yet**. Its slots are in `data/branding/kit-placeholder.yaml`, all empty. The kit stays fully separate from any tenant's brand: tenants' branding lives in their own branding config outside the repo and is applied only at PDF render time.
+A product branding kit (logo, colors, typography, chevron mark placement) is planned but **not located yet**. Its slots are in `data/branding/kit-placeholder.yaml`, all empty. The kit stays fully separate from any tenant's brand.
+
+A tenant's own quote branding lives outside the repo at `STONE_ESTIMATOR_DATA_DIR/tenants/<id>/branding.yaml`, with a `brand/` folder for the logo PNG and TTF files. `heading_font` and `body_font` name the faces. The PDF renderer registers a matching font file next to the branding config, draws the logo, paints a header band in `primary_color` with the name and tagline in `accent_color`, and puts `closing_text` in the footer. A missing or unloadable font falls back to Helvetica. No shop name, color, or font is hardcoded. The example tenant's fake branding is the only branding in the repo.
 
 ## 2. Stack and architecture
 
@@ -204,22 +204,21 @@ The import prints how many catalogs and items were written. It does not print pr
 
 5. In the Vercel project (Edward, not an agent): set `STONE_ESTIMATOR_DATABASE_URL` to the app URL. Optionally set `STONE_ESTIMATOR_DEFAULT_TENANT=t001` so the form opens on that book instead of `example`. Redeploy so the new env is picked up. Do not set the owner URL on Vercel. Do not upload supplier YAML.
 6. Open `/estimate`, choose `t001`. The quartz book price should read from `data/tenants/t001/pricebook.yaml` (about $60.00–$78.00 per sq ft at 3 cm, as of the Nov 11, 2026 list). After the import, a preliminary estimate with no installed price also shows good / better / best. Those totals are customer prices. The page must not show supplier unit costs.
-7. The large-job cutoff is still unset. Set `terms.large_job_min_sq_ft` or `terms.large_job_min_cents` in the tenant price book when Edward decides it. Until then, a repeat customer on a job that might be "larger" is flagged `needs_review: large-job cutoff unset`. Lump sum at 10 sq ft or under, 50/50 for repeat customers, and 60/40 for a new contractor stay in effect.
+7. The first tenant's larger-job cutoff is set: strictly over 70 sq ft. Exactly 70 stays 50/50 for a repeat customer. 71 is 60/40. A new contractor is 60/40 either way, once the job is over 10 sq ft.
 
 ### Upgrade plan (to Dec 28, 2026)
 
 | Order | What | Blocked on |
 |---|---|---|
 | 1 | Postgres, migrations, catalog import, API key, default tenant | Edward, runbook above |
-| 2 | Confirm the t001 price book. Set the large-job cutoff | Edward |
+| 2 | Confirm the t001 price book. The larger-job cutoff is strictly over 70 sq ft | Edward confirms the book |
 | 3 | Stripe payment link for the card total only. Cash/Zelle stays the base price | Database, and Edward's Stripe account |
-| 4 | Branding file for PDF output, outside the repo | Edward locates the kit |
+| 4 | Drop branding.yaml, the logo, and the font files into the private data dir | Edward |
 | 5 | Marble band, Chevron, backsplash, edge, and tear-out prices | Edward |
-| 6 | CPA sign-off, then `CPA_CONFIRMED` | CPA |
-| 7 | Paste intake that the user confirms before pricing | None, after 1–2 |
+| 6 | Paste intake that the user confirms before pricing | Code |
 | Later | Drawings, email, general-contractor trades | After launch |
 
-What this branch already changed: book prices and add-on prices show on `/estimate`, dimensions are inches, the header no longer uses a translucent blur bar, and supplier catalogs have a Postgres path with a file fallback. What it did not change: Vercel env, the unset large-job cutoff, or any real supplier file.
+What is already on main: book prices on `/estimate`, inch intake, half-up square footage, selectable good/better/best, and a Postgres path for supplier catalogs. The larger-job cutoff for the first tenant is strictly over 70 sq ft. Real branding files stay outside the repo.
 
 ## 5. Roadmap
 
@@ -269,7 +268,7 @@ None of these is stone- or countertop-specific. Suggested tiers are in the [Prod
 1. **Chevron:** which category, and what price? Is "Chevron" also a branding mark (kit placement slot)?
 2. **Large-job threshold** for 60/40 (sq ft or dollars). Small jobs are settled: 10 sq ft or less is lump sum. Until it is set, quotes that could go either way carry `needs_review: large-job cutoff unset`.
 3. **Card fee rate** for other tenants (Urban Stone is 3%, credit only, Visa cap).
-4. **CPA review** of the tax treatment, the dual-role election and the past quote that showed a tax line.
+4. **Tax notes:** Ohio treatment is in the sales-tax section. Quotes are not held for a reviewer.
 5. **Ohio county rate config:** confirm the counties to support and who updates rates each quarter.
 6. **Pricing import:** confirm the imported price book; add the marble band and tear-out, edge-upgrade and backsplash prices.
 7. **Branding kit:** where it is.
@@ -314,7 +313,7 @@ Current tree (`main`, plus the shop UI and catalog import on the open branch):
 ├── alembic.ini, migrations/        # Alembic migrations (initial: tenants, customers, quotes)
 ├── data/
 │   ├── branding/kit-placeholder.yaml   # empty branding-kit slots
-│   ├── tax/rates.yaml                  # state and county rates (CPA to confirm)
+│   ├── tax/rates.yaml                  # state and county rates
 │   └── tenants/<id>/pricebook.yaml     # per-tenant price books (example = test values)
 ├── HANDOFF.md, README.md, STATUS.md, docs/production-plan.md
 ├── pyproject.toml
@@ -330,7 +329,7 @@ Current tree (`main`, plus the shop UI and catalog import on the open branch):
 │       ├── terms.py            # deposit templates and installment math
 │       ├── pricebook.py        # PriceBook model and loader
 │       ├── pricing.py          # rate and cost-plus pricing, integer cents
-│       ├── tax.py              # tax treatment and rates (CPA must confirm)
+│       ├── tax.py              # tax treatment and rates
 │       ├── review.py           # review flags
 │       ├── render.py           # quote PDF, branding at render time only
 │       └── intake.py           # stub

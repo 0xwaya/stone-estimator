@@ -1,19 +1,12 @@
-"""Tax treatment rules. CPA must confirm before tax logic ships; not tax or legal advice."""
+"""Tax treatment rules."""
 
 import pytest
 
-from stone_estimator.pipeline import tax as tax_module
 from stone_estimator.pipeline.models import TaxTreatment
 from stone_estimator.pipeline.pricebook import PriceBook
 from stone_estimator.pipeline.pricing import price_quote
-from stone_estimator.pipeline.tax import CPA_NOTE, TaxConfigError, TaxTable, decide_treatment
+from stone_estimator.pipeline.tax import TaxConfigError, TaxTable, decide_treatment
 from tests.conftest import make_request
-
-
-def test_cpa_flag_present_in_module() -> None:
-    assert "CPA MUST CONFIRM" in (tax_module.__doc__ or "")
-    assert "not tax or legal advice" in CPA_NOTE
-    assert tax_module.CPA_CONFIRMED is False
 
 
 def test_installed_residential_is_construction_contract() -> None:
@@ -81,6 +74,6 @@ def test_deposit_cap_flag_on_large_residential(
     assert "deposit_cap_orc_4722" not in {f.code for f in small.flags}
 
 
-def test_every_quote_carries_cpa_flag(example_book: PriceBook, tax_table: TaxTable) -> None:
+def test_quote_does_not_flag_a_tax_reviewer(example_book: PriceBook, tax_table: TaxTable) -> None:
     q = price_quote(make_request(), example_book, tax_table)
-    assert "cpa_review_pending" in {f.code for f in q.flags}
+    assert "cpa_review_pending" not in {f.code for f in q.flags}

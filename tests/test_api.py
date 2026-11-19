@@ -47,7 +47,7 @@ def test_check_returns_priced_estimate(client: TestClient) -> None:
     assert data["terms"] == "fifty_fifty"
     assert [i["amount_cents"] for i in data["deposit_schedule"]] == [115_000, 115_000]
     assert data["tax"]["treatment"] == "construction_contract"
-    assert "CPA must confirm" in data["tax"]["cpa_note"]
+    assert "cpa_note" not in data["tax"]
     assert data["cash_or_zelle_total_cents"] == 230_000
     assert data["card_option"]["fee_cents"] == 5_750
 

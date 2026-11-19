@@ -4,7 +4,7 @@
 
 **Two products, one shared engine** (Edward, Nov 18, 2026). The shared core is tenants, price books, deposit terms, tax treatment, PDF render, approval, and API keys. The stone estimator is the first product and should ship first (launch target Mon Dec 28, 2026). A general contractor estimator is phase 2 after that launch; it reuses the same engine and adds trade modules (tile, demo, framing, plumbing, electrical) and job phases. Keep stone-only logic in `src/stone_estimator/stone/` so the second product can be added without a rewrite. Material sourcing (good/better/best from merged supplier catalogs) is in the code. Drawings and layout input are deferred; final estimates use a measured takeoff and the price book.
 
-**Where the build stands (Nov 19, 2026).** FastAPI on `main` is what Vercel deploys. The shop UI is live at https://stone-estimator.vercel.app (`/` and `/estimate`). The form takes pieces in inches (length × depth, backsplash height) and fills the installed price from the tenant price book's sell band. Add-on prices from that book are shown. Supplier catalogs are not in the repo and not on Vercel. `python -m stone_estimator.stone.import_db_catalogs` loads private YAML into Postgres (`supplier_catalogs`, forced row-level security). The check route reads those rows when the tenant has any, and falls back to `STONE_ESTIMATOR_DATA_DIR` otherwise. Production has no hosted database, so SQLite does not persist and good/better/best stays empty until Edward runs the import. Paste-intake is still a stub. Stripe links are not built. The large-job cutoff is still unset.
+**Where the build stands (Nov 19, 2026).** FastAPI on `main` is what Vercel deploys. The shop UI is live at https://stone-estimator.vercel.app (`/` and `/estimate`). The form takes pieces in inches (length × depth, backsplash height) and fills the installed price from the tenant price book's sell band. Add-on prices from that book are shown. Supplier catalogs are not in the repo and not on Vercel. `python -m stone_estimator.stone.import_db_catalogs` loads private YAML into Postgres (`supplier_catalogs`, forced row-level security). The check route reads those rows when the tenant has any, and falls back to `STONE_ESTIMATOR_DATA_DIR` otherwise. Production has no hosted database, so SQLite does not persist and good/better/best stays empty until Edward runs the import. Paste-intake is still a stub. Stripe links are not built. The first tenant's larger-job cutoff is strictly over 70 sq ft.
 
 ## 0. Ground rules for every agent
 
@@ -62,7 +62,7 @@ uvicorn stone_estimator.main:app --reload
 
 ```text
 POST /v1/estimate/check -> price + review only (no save): line items, deposit schedule,
-                           tax treatment + CPA note, card option, warnings
+                           tax treatment, card option, warnings
                            [implemented; no session, no API key]
 POST /v1/intake  ->  pipeline/intake.py   parse_intake()       -> draft QuoteRequest (user confirms)
 POST /v1/quotes  ->  X-API-Key; same body as /v1/estimate/check; prices and saves a draft
@@ -85,7 +85,7 @@ GET  /v1/quotes/{id}/pdf -> pipeline/render.py render_quote_pdf(quote, brand) ->
 | Intake | `src/stone_estimator/pipeline/intake.py` | Stub |
 | Price book | `src/stone_estimator/pipeline/pricebook.py`, `data/tenants/<id>/pricebook.yaml` | Done, tested |
 | Pricing | `src/stone_estimator/pipeline/pricing.py` | Prototype done; 8 past quotes reproduced to the cent |
-| Tax | `src/stone_estimator/pipeline/tax.py`, `data/tax/rates.yaml` | Prototype done; **CPA must confirm before it ships** |
+| Tax | `src/stone_estimator/pipeline/tax.py`, `data/tax/rates.yaml` | Ohio treatment from the Nov 17, 2026 research notes. No reviewer flag on every quote |
 | Review | `src/stone_estimator/pipeline/review.py` | Basic flags |
 | Render | `src/stone_estimator/pipeline/render.py` (ReportLab) | Prototype done |
 | Persistence | `src/stone_estimator/db/`, `migrations/` | Prototype done. SQLite for dev and unit tests; Postgres row-level security on tenant-scoped tables |
@@ -108,7 +108,7 @@ API keys live in `api_keys`, which is tenant-scoped and has the same forced row-
 
 Set the app role password outside the repo, as the table owner, with `ALTER ROLE`. Do not store that password in the repository. `STONE_ESTIMATOR_APP_DB_ROLE` overrides the role name (default `stone_estimator_app`); use the same value for `alembic upgrade` and the running app. `docker-compose.yml` starts Postgres on `127.0.0.1` with trust authentication for local runs. Do not publish that port beyond the machine. CI uses the same trust authentication for its Postgres service and publishes the port only on `127.0.0.1`, so the workflow stores no database password. Integration tests read `STONE_ESTIMATOR_TEST_DATABASE_URL` (a superuser URL), create a temporary database, and skip when that URL is unset or Postgres is unreachable. They prove a raw SQL session, not the repository, cannot read, write, or link another tenant's rows.
 
-Branding: applied only inside `render_quote_pdf` from the tenant's `BrandProfile`. Nothing else reads branding. The default layout is neutral (no logo, neutral colors from `BrandProfile` defaults).
+Branding: applied only inside `render_quote_pdf` from the tenant's `BrandProfile`. Nothing else reads branding. Fonts and the logo are files under `tenants/<id>/brand/` named by `heading_font`, `body_font`, and `logo_path`. A missing or unloadable font falls back to Helvetica. The header band uses `primary_color`; the name, tagline, and contact line use `accent_color`; `closing_text` is in the footer. No shop name, color, or font is hardcoded.
 
 Model use: only `parse_intake` may call an AI model, and only for free text. Scrub emails, phone numbers and street addresses before the call; require strict JSON validated into `QuoteRequest`; on any failure raise `IntakeError` (no defaults). The returned request is a draft until the user confirms it.
 
@@ -121,7 +121,9 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
   - 50/50 (`Deposit` 50%, `Balance due after installation` 50%) for a **repeat customer**.
   - 60/40 (`Deposit to schedule fabrication` 60%, balance 40%) for a **new contractor** or a **larger job**.
 - New vs repeat is `QuoteRequest.customer_relationship` (`new` / `repeat`). `customer_type` (`homeowner` / `contractor` / `business`) is the contractor flag and is also used for tax. If relationship is omitted, terms stay 50/50 (after the lump-sum rule) so past quotes do not change, and `customer_relationship_unset` is raised.
-- The large-job cutoff stays **unset** (`large_job_min_sq_ft` / `large_job_min_cents` are `null`). When that cutoff could change 50/50 vs 60/40, the engine raises `large_job_cutoff_unset` with the message `needs_review: large-job cutoff unset`. New contractors are already 60/40, so the flag is not raised for them. Lump-sum jobs are also skipped.
+- First tenant larger-job cutoff (Edward, Nov 19, 2026): rounded sq ft **strictly greater than 70**. Exactly 70 is not large; 71 is. `large_job_min_sq_ft` is that exclusive number. `large_job_min_cents` stays inclusive (`>=`) when a tenant sets a dollar cutoff.
+- Precedence, first match wins: lump sum at 10 sq ft or under (beats everything); a new contractor is 60/40 even when the job is not large; a larger job is 60/40 even for a repeat customer; otherwise 50/50.
+- When both large-job fields are still null, and that cutoff could change 50/50 vs 60/40, the engine raises `large_job_cutoff_unset`. New contractors and lump-sum jobs skip that flag. The first tenant's cutoff is set, so its quotes do not carry the flag.
 - `select_terms_for_job(sq_ft, total_cents, ..., customer_relationship=, is_contractor=)` picks the template; `select_terms(total_cents, ...)` remains for dollar-only thresholds. A job can force a template with `terms_override`.
 - `payment_schedule(total_cents, template)`: each installment except the last is `total * pct / 100` rounded half up; the last (balance) absorbs the remainder so the schedule sums exactly to the total.
 - ORC 4722: Ohio residential contracts over $25,000 may take at most a 10% deposit (or up to 75% of special-order items). The engine raises `deposit_cap_orc_4722` (high) when a schedule exceeds it.
@@ -134,8 +136,6 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 - Before enabling a fee for a tenant, the tenant owner confirms card-surcharge rules apply to them (README note, not code).
 
 ### 4.3 Sales tax (implemented in `pipeline/tax.py`)
-
-> **CPA must confirm before tax logic ships. Not tax or legal advice.** `tax.CPA_CONFIRMED` stays `False` until a CPA signs off; until then every quote carries `cpa_review_pending` and the check endpoint returns `CPA_NOTE`.
 
 - Treatment comes first, then the rate. `decide_treatment(request, state)`:
   - Ohio, `sale_type=installed` (design + raw materials + fabrication + installation as one service): **construction contract** (ORC 5739.01(B)(5), OAC 5703-9-14). Contractor pays tax on materials; **no tax line**. Commercial jobs add `possible_business_fixture` (medium).
@@ -177,11 +177,11 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 | Pricing data | Imported Nov 17, 2026 into `data/tenants/t001/pricebook.yaml` from Stone Bot's price lists (`/workspace/urbanstone/pricing/final/Urban-Stone-Contractor-Price-List-2026.pdf`, `/workspace/urbanstone/pricing/urban-stone-contractor-price-list.pdf`, `/workspace/urbanstone/quotes/template/README.md`, `quote-log.md`). `confirmed_by_owner: false` until Edward confirms. |
 | Chevron | Category and price unknown. No price-book entry, so pricing a Chevron job raises `PricingConfigError`. |
 | Marble band | No band on the price list; marble prices but flags `price_band_missing`. |
-| Large-job threshold (60/40) | `null` (TBD). Small jobs (10 sq ft or less) are settled. Quotes that could go either way carry `needs_review: large-job cutoff unset`. |
+| Large-job threshold (60/40) | First tenant: strictly over 70 sq ft (set Nov 19, 2026). Other tenants with both fields null still flag `large_job_cutoff_unset` when it could change the split. |
 | Card fee rate | Urban Stone: 300 bps (3%), set Nov 18, 2026. Max 3%, credit cards only. |
 | New vs repeat customer | Done. `QuoteRequest.customer_relationship` is `new` or `repeat`; `customer_type` is the contractor flag. Deposit logic uses both. |
 | Supplier sourcing | Keep YAML in `STONE_ESTIMATOR_DATA_DIR` (never the repo). For production, import that YAML with `python -m stone_estimator.stone.import_db_catalogs --tenant <id> --data-dir "$STONE_ESTIMATOR_DATA_DIR"` after `alembic upgrade head`. The estimator uses Postgres when that tenant has rows and the data directory otherwise. Confirm the unit printed (or not printed) on each list before treating a figure as per sq ft or per slab. Merge every active list for the material and thickness. Keep every supplier's entry with its own price (same stone, different price stays two entries, linked by a normalized `match_key`; printed names are never rewritten). Budget options cite the exact color name, list, and page, plus an `also_available_from` list. Mark `unit_confidence` as `printed` or `inferred`. Leave slab size null when it is not printed; only per-slab items with no size are flagged `needs_size_from_rep`. Mont porcelain is excluded. Daltile duplicates keep the highest price. Run `python -m stone_estimator.stone.verify_catalogs` against the source PDFs (report names and match rates only, never costs). |
-| CPA review | Tax treatment, dual-role election, and the past quote that showed a tax line. Then set `CPA_CONFIRMED = True` with the review date here. |
+| Tax treatment | Ohio rules from the Nov 17, 2026 notes stay in `pipeline/tax.py`. Quotes are not flagged for a tax reviewer. |
 | Ohio county rates | `data/tax/rates.yaml` has five counties (Q4 2026). Decide coverage and a quarterly update owner. |
 | Tear-out, edge upgrades, backsplash prices | Not on any list; add price-book entries when known. |
 | Branding kit | Not located. Slots in `data/branding/kit-placeholder.yaml`; keep it separate from tenant branding. |

@@ -87,6 +87,52 @@ def test_internal_breakdown_never_rendered(example_book: PriceBook, tax_table: T
     assert "Handling" not in text and "Fabricator and installer" not in text
 
 
+def _png(path: Path) -> None:
+    import struct
+    import zlib
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    raw = b"\x00\xff\x80\x40"
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_example_brand_falls_back_without_fonts_and_draws_a_logo(
+    approved_quote, data_dir: Path, tmp_path: Path
+) -> None:
+    tenant = tmp_path / "tenants" / "example"
+    tenant.mkdir(parents=True)
+    (tenant / "brand").mkdir()
+    branding = (data_dir / "tenants" / "example" / "branding.yaml").read_text(encoding="utf-8")
+    (tenant / "branding.yaml").write_text(branding, encoding="utf-8")
+    (tenant / "brand" / "CormorantGaramond-VariableFont_wght.ttf").write_bytes(b"not-a-font")
+    brand = load_brand_profile(tmp_path, "example")
+    missing = render_quote_pdf(approved_quote, brand, brand_dir=tenant)
+    assert missing.startswith(b"%PDF")
+    assert b"Helvetica" in missing
+    assert "Example Countertops Co" in _text(missing)
+
+    logo = tenant / "brand" / "mark.png"
+    _png(logo)
+    branded = brand.model_copy(update={"logo_path": "brand/mark.png"})
+    pdf = render_quote_pdf(approved_quote, branded, brand_dir=tenant)
+    images = list(PdfReader(BytesIO(pdf)).pages[0].images)
+    assert images
+    assert "Example Countertops Co" in _text(pdf)
+    assert "Thank you for the opportunity." in _text(pdf)
+
+
 def test_missing_branding_config_errors(data_dir: Path) -> None:
     with pytest.raises(RenderError):
         load_brand_profile(data_dir, "t001")  # real tenant branding is not in the repo
