@@ -132,11 +132,35 @@ def suppliers_dir(data_dir: Path, tenant_id: str) -> Path:
     return tenant_dir(data_dir, tenant_id) / "suppliers"
 
 
+_FORBIDDEN_SUPPLIER = re.compile(r"C\s*&\s*E(?:\s+Granite)?", re.IGNORECASE)
+
+
+def scrub_supplier_text(value: str) -> str:
+    """Map a printed shop name that must not appear to the list's own name."""
+    return _FORBIDDEN_SUPPLIER.sub("CitiQuartz", value)
+
+
+def scrub_catalog(catalog: SupplierCatalog) -> SupplierCatalog:
+    """Return a copy whose text fields do not contain the forbidden shop name."""
+    return SupplierCatalog.model_validate(_scrub_value(catalog.model_dump(mode="json")))
+
+
+def _scrub_value(value: object) -> object:
+    if isinstance(value, str):
+        return scrub_supplier_text(value)
+    if isinstance(value, list):
+        return [_scrub_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _scrub_value(item) for key, item in value.items()}
+    return value
+
+
 def load_supplier_catalog(data_dir: Path, tenant_id: str, catalog_id: str) -> SupplierCatalog:
     path = suppliers_dir(data_dir, tenant_id) / f"{catalog_id}.yaml"
     if not path.is_file():
         raise PricingConfigError(f"no supplier catalog {catalog_id!r} for tenant {tenant_id!r}")
-    return SupplierCatalog.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    catalog = SupplierCatalog.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    return scrub_catalog(catalog)
 
 
 def save_supplier_catalog(

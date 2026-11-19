@@ -42,6 +42,7 @@ def _page(request: Request, name: str, context: dict, *, status_code: int = 200)
         }
     }
     body.update(context)
+    body["on_estimate"] = request.url.path.startswith("/estimate")
     return templates.TemplateResponse(
         request,
         name,
@@ -51,13 +52,25 @@ def _page(request: Request, name: str, context: dict, *, status_code: int = 200)
     )
 
 
-async def _raw_form(request: Request) -> dict[str, str]:
+async def _raw_form(request: Request) -> dict[str, str | list[str]]:
+    """Keep repeated fields (one value per piece) instead of keeping only the last."""
     if request.method == "POST":
         form = await request.form()
         pairs = form.multi_items()
     else:
         pairs = request.query_params.multi_items()
-    return {key: value for key, value in pairs if isinstance(value, str)}
+    grouped: dict[str, str | list[str]] = {}
+    for key, value in pairs:
+        if not isinstance(value, str):
+            continue
+        current = grouped.get(key)
+        if current is None:
+            grouped[key] = value
+        elif isinstance(current, list):
+            current.append(value)
+        else:
+            grouped[key] = [current, value]
+    return grouped
 
 
 @router.get("/")
@@ -68,7 +81,12 @@ def home(request: Request, settings: SettingsDep):
 @router.api_route("/estimate", methods=["GET", "POST"])
 async def estimate(request: Request, settings: SettingsDep):
     pricing = request.method == "POST"
-    state = prepare_form(await _raw_form(request), settings, price=pricing)
+    state = prepare_form(
+        await _raw_form(request),
+        settings,
+        price=pricing,
+        prefill_book_price=not pricing,
+    )
     result = None
     status_code = 200
     if pricing and state.request is not None and not state.errors:
@@ -94,7 +112,13 @@ async def estimate(request: Request, settings: SettingsDep):
         {
             "app_name": settings.app_name,
             "values": state.values,
+            "pieces": state.pieces,
             "addons": state.addons,
+            "book_prices": [price.as_dict() for price in state.book_prices],
+            "price_books": state.price_books,
+            "price_list_id": state.price_list_id,
+            "size_note": state.size_note,
+            "price_filled": state.price_filled,
             "errors": state.errors,
             "result": result,
             "request_payload": state.payload if result is not None else None,

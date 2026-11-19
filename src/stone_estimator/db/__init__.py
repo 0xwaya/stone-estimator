@@ -7,7 +7,14 @@ row-level security applies even when that repository is bypassed.
 """
 
 from stone_estimator.db.deps import TenantContext, get_db, require_api_key
-from stone_estimator.db.models import ApiKeyRow, Base, CustomerRow, QuoteRow, Tenant
+from stone_estimator.db.models import (
+    ApiKeyRow,
+    Base,
+    CustomerRow,
+    QuoteRow,
+    SupplierCatalogRow,
+    Tenant,
+)
 from stone_estimator.db.repository import TenantRepository, create_tenant
 from stone_estimator.db.session import (
     bind_tenant,
@@ -23,6 +30,7 @@ __all__ = [
     "Base",
     "CustomerRow",
     "QuoteRow",
+    "SupplierCatalogRow",
     "Tenant",
     "TenantContext",
     "TenantRepository",

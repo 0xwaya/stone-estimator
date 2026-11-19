@@ -11,7 +11,6 @@ Order: material/labor -> add-ons -> custom items -> tenant overrides -> subtotal
 total -> payment schedule -> card option.
 """
 
-import math
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -55,24 +54,39 @@ def apply_bps(amount_cents: int, bps: int) -> int:
     return round_cents(Decimal(amount_cents) * Decimal(bps) / BPS)
 
 
+def piece_area_sq_ft(length_in: float, depth_in: float) -> Decimal:
+    """Exact area in square feet. The job total is rounded once, not per piece."""
+    return Decimal(str(length_in)) * Decimal(str(depth_in)) / Decimal(144)
+
+
+def round_sq_ft(area: Decimal) -> int:
+    """Nearest whole square foot. .5 and above rounds up. Not banker's rounding."""
+    return int(area.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
 def piece_sq_ft(length_in: float, depth_in: float) -> int:
-    """Each piece is rounded up to a whole sq ft."""
-    return math.ceil(Decimal(str(length_in)) * Decimal(str(depth_in)) / Decimal(144))
+    """One piece rounded half up. A multi-piece job uses ``round_sq_ft`` on the sum."""
+    return round_sq_ft(piece_area_sq_ft(length_in, depth_in))
 
 
 def job_sq_ft(request: QuoteRequest) -> Decimal:
     if request.sq_ft_override is not None:
         return Decimal(str(request.sq_ft_override))
     if request.pieces:
-        return Decimal(sum(piece_sq_ft(p.length_in, p.depth_in) for p in request.pieces))
+        total = sum(
+            (piece_area_sq_ft(p.length_in, p.depth_in) for p in request.pieces),
+            Decimal(0),
+        )
+        return Decimal(round_sq_ft(total))
     if request.approx_sq_ft is not None:
         return Decimal(str(request.approx_sq_ft))
     if request.approx_linear_ft is not None and request.approx_depth_in is not None:
-        return (
+        exact = (
             Decimal(str(request.approx_linear_ft))
             * Decimal(str(request.approx_depth_in))
             / Decimal(12)
         )
+        return Decimal(round_sq_ft(exact))
     raise PricingConfigError(
         "no pieces, no sq_ft_override, and no approximate size: square footage unknown"
     )
@@ -82,11 +96,15 @@ def _area_sq_ft(request: QuoteRequest, area: str) -> Decimal | None:
     if not request.pieces:
         return None
     needle = area.lower()
-    return Decimal(
-        sum(
-            piece_sq_ft(p.length_in, p.depth_in) for p in request.pieces if needle in p.area.lower()
-        )
+    total = sum(
+        (
+            piece_area_sq_ft(p.length_in, p.depth_in)
+            for p in request.pieces
+            if needle in p.area.lower()
+        ),
+        Decimal(0),
     )
+    return Decimal(round_sq_ft(total))
 
 
 def _fmt_sq_ft(sq_ft: Decimal) -> float:

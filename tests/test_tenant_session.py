@@ -90,4 +90,9 @@ def test_rls_migration_names_every_tenant_table() -> None:
     covered = "\n".join(by_name.values())
     for name in tenant_scoped_table_names():
         assert name in covered
-    assert set(tenant_scoped_table_names()) == {"api_keys", "customers", "quotes"}
+    assert set(tenant_scoped_table_names()) == {
+        "api_keys",
+        "customers",
+        "quotes",
+        "supplier_catalogs",
+    }

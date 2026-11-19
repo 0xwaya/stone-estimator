@@ -3,6 +3,7 @@
 The sheet is one page, two columns. Each row is ITEM, NAME, SQ.FT, PRICE.
 SQ.FT is dollars per square foot; PRICE is dollars per slab. Leading ``*``
 and ``(new)`` are tags, not part of the item code or a distinct color.
+A printed header that names another shop is stored only as CitiQuartz.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from stone_estimator.stone.catalog import (
     PriceUnit,
     SupplierCatalog,
     SupplierCatalogItem,
+    scrub_catalog,
 )
 from stone_estimator.stone.textio import dollars_to_cents, normalize_thickness
 
@@ -215,19 +217,21 @@ def parse_text(text: str, source_file: str) -> SupplierCatalog:
     if re.search(r"\bcopy\b", source_file, re.I):
         list_name = "Copy of CitiQuartz Price List November 2025"
 
-    return SupplierCatalog(
-        supplier=SUPPLIER,
-        effective_date=EFFECTIVE_DATE,
-        source_file=source_file,
-        list_name=list_name,
-        unit_notes="SQ.FT is dollars per square foot; PRICE is dollars per slab.",
-        supplier_notes=[CAVEAT_NOTE],
-        items=items,
-        parse_warnings=warnings,
-        skipped_count=skipped,
-        price_adjustment_bps=0,
-        price_caveat=PRICE_CAVEAT,
-        active=True,
+    return scrub_catalog(
+        SupplierCatalog(
+            supplier=SUPPLIER,
+            effective_date=EFFECTIVE_DATE,
+            source_file=source_file,
+            list_name=list_name,
+            unit_notes="SQ.FT is dollars per square foot; PRICE is dollars per slab.",
+            supplier_notes=[CAVEAT_NOTE],
+            items=items,
+            parse_warnings=warnings,
+            skipped_count=skipped,
+            price_adjustment_bps=0,
+            price_caveat=PRICE_CAVEAT,
+            active=True,
+        )
     )
 
 

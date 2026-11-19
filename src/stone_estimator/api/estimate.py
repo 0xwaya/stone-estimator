@@ -1,12 +1,13 @@
 """POST /v1/estimate/check: validate and price an estimate request without saving it.
 
-This route does not open a database session and does not require an API key.
-The tenant comes from the request body and must have a price book on disk.
-Saving the result is ``POST /v1/quotes``, which requires ``X-API-Key``.
+This route does not require an API key and does not save a quote. The tenant
+comes from the request body and must have a price book on disk. Supplier
+catalogs are read from Postgres when that tenant has imported rows, and from
+the data directory otherwise. Saving the result is ``POST /v1/quotes``, which
+requires ``X-API-Key``.
 """
 
 from datetime import date
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,6 +29,7 @@ from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, lo
 from stone_estimator.pipeline.pricing import job_sq_ft, price_quote
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import CPA_NOTE, TaxConfigError, TaxTable, load_tax_table
+from stone_estimator.stone.catalog import SupplierCatalog, scrub_supplier_text
 from stone_estimator.stone.merge import BALLPARK_DISCLAIMER, SourceListDate
 from stone_estimator.stone.needs_size import (
     cited_stone_needs_size,
@@ -73,6 +75,8 @@ class BudgetTierTotal(BaseModel):
     also_available_from: list[AlsoAvailablePublic] = Field(default_factory=list)
     total_cents: int
     cash_or_zelle_total_cents: int
+    # Customer sell rate for this option, dollars per sq ft in cents. Not a supplier cost.
+    installed_rate_cents: int | None = None
     card_option: CardOption | None = None
     terms: TermsKind | None = None
     stale: bool = False
@@ -108,6 +112,20 @@ class CheckResponse(BaseModel):
     blocks_approval: bool = False
 
 
+def _clean(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return scrub_supplier_text(value)
+
+
+def _installed_rate_cents(quote: Quote) -> int | None:
+    """Sell rate on the customer countertop line. Supplier unit cost is not used."""
+    for line in quote.line_items:
+        if line.shown_on_quote and line.kind == "material":
+            return line.rate_cents
+    return None
+
+
 def _card_option(fee_cents: int | None, total_cents: int | None) -> CardOption | None:
     if fee_cents is None or total_cents is None:
         return None
@@ -124,7 +142,10 @@ def _empty_budget_payload() -> BudgetOptionsPayload:
 
 
 def budget_payload_for_check(
-    request: QuoteRequest, book: PriceBook, tax_table: TaxTable, data_dir: Path
+    request: QuoteRequest,
+    book: PriceBook,
+    tax_table: TaxTable,
+    catalogs: list[SupplierCatalog],
 ) -> BudgetOptionsPayload | None:
     """Ballpark good / better / best totals from supplier tiers, if any.
 
@@ -132,9 +153,7 @@ def budget_payload_for_check(
     costs, cost-plus build-ups, and price spreads are omitted.
     """
     from stone_estimator.stone.budget import price_budget_options
-    from stone_estimator.stone.catalog import load_active_catalogs
 
-    catalogs = load_active_catalogs(data_dir, request.tenant_id)
     if not catalogs:
         return _empty_budget_payload()
     try:
@@ -146,20 +165,21 @@ def budget_payload_for_check(
         options.append(
             BudgetTierTotal(
                 tier=option.tier.value,
-                supplier=option.supplier,
+                supplier=scrub_supplier_text(option.supplier),
                 effective_date=option.effective_date,
-                example_color=option.example_color,
-                color_no=option.color_no,
+                example_color=_clean(option.example_color),
+                color_no=_clean(option.color_no),
                 page_number=option.page_number,
-                list_name=option.list_name,
-                source_file=option.source_file,
+                list_name=_clean(option.list_name),
+                source_file=_clean(option.source_file),
+                installed_rate_cents=_installed_rate_cents(option.quote),
                 also_available_from=[
                     AlsoAvailablePublic(
-                        supplier=alt.supplier,
+                        supplier=scrub_supplier_text(alt.supplier),
                         effective_date=alt.effective_date,
                         page_number=alt.page_number,
-                        list_name=alt.list_name,
-                        printed_name=alt.printed_name,
+                        list_name=_clean(alt.list_name),
+                        printed_name=scrub_supplier_text(alt.printed_name),
                     )
                     for alt in option.also_available_from
                 ],
@@ -267,15 +287,14 @@ def check_estimate(
         return CheckResponse(
             valid=False, errors=[str(exc)], tenant_id=request.tenant_id, stage=stage
         )
-    budget = budget_payload_for_check(request, book, tax_table, settings.data_dir)
+    from stone_estimator.stone.catalog_store import load_estimate_catalogs
+
+    catalogs = load_estimate_catalogs(settings.data_dir, request.tenant_id)
+    budget = budget_payload_for_check(request, book, tax_table, catalogs)
     if stage is EstimateStage.FINAL and (budget is None or not budget.options):
         budget = None
     elif stage is EstimateStage.PRELIMINARY and budget is None:
         budget = _empty_budget_payload()
-
-    from stone_estimator.stone.catalog import load_active_catalogs
-
-    catalogs = load_active_catalogs(settings.data_dir, request.tenant_id)
     option_names: list[str] = []
     if budget is not None:
         for option in budget.options:

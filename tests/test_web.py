@@ -43,7 +43,10 @@ def _assert_no_leaks(text: str) -> None:
 def _form(**overrides: object) -> dict[str, str]:
     body = {
         "tenant_id": "example",
-        "approx_sq_ft": "40",
+        "piece_length_in": "96",
+        "piece_depth_in": "60",
+        "backsplash_height_in": "0",
+        "area": "Kitchen",
         "material_category": "quartz",
         "material_name": "Example White",
         "thickness": "3cm",
@@ -61,6 +64,20 @@ def _form(**overrides: object) -> dict[str, str]:
         else:
             body[key] = str(value)
     return body
+
+
+def test_documented_default_tenant_opens_that_book(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STONE_ESTIMATOR_DEFAULT_TENANT", "t001")
+    monkeypatch.setenv("STONE_ESTIMATOR_DATA_DIR", str(DATA_DIR))
+    get_settings.cache_clear()
+    try:
+        page = TestClient(create_app()).get("/estimate").text
+    finally:
+        get_settings.cache_clear()
+    assert 'value="t001" selected' in page
+    assert "Book price for Quartz: $60.00–$78.00 per sq ft" in page
+    assert 'value="60.00"' in page
+    _assert_no_leaks(page)
 
 
 def test_home_renders(client: TestClient) -> None:
@@ -82,13 +99,18 @@ def test_estimator_page_renders(client: TestClient) -> None:
     assert response.status_code == 200
     page = response.text
     assert "Estimate a countertop" in page
-    assert 'name="approx_sq_ft"' in page
-    assert 'name="approx_linear_ft"' in page
-    assert 'name="approx_depth_in"' in page
+    assert 'name="piece_length_in"' in page
+    assert 'name="piece_depth_in"' in page
+    assert 'name="backsplash_height_in"' in page
+    assert 'name="approx_sq_ft"' not in page
+    assert 'name="approx_linear_ft"' not in page
     assert "Quartz" in page and "Granite" in page
     assert "Quartzite" in page and "Marble" in page
     assert "Homeowner" in page and "Repeat" in page
+    assert "Book price for Quartz: $50.00–$60.00 per sq ft" in page
+    assert 'value="50.00"' in page
     assert "Kitchen sink cutout" in page
+    assert "$100.00" in page
     assert 'type="password"' in page
     assert "sessionStorage" not in page
     _assert_no_leaks(page)
@@ -106,30 +128,53 @@ def test_check_flow_renders_customer_prices(client: TestClient) -> None:
     assert "Kitchen sink cutout" in page
     assert "Alex Rivera" in page
     assert "slab_unit_cost" not in page
+    assert "good, better, and best are not available" in page
+    assert 'class="option ' not in page
     _assert_no_leaks(page)
 
 
-def test_linear_size_and_needs_review(client: TestClient) -> None:
+def test_inches_round_up_and_needs_review(client: TestClient) -> None:
     response = client.post(
         "/estimate",
         data=_form(
-            approx_sq_ft=None,
-            approx_linear_ft="10",
-            approx_depth_in="25.5",
+            piece_length_in="120",
+            piece_depth_in="25.5",
             project_state="KY",
         ),
     )
     assert response.status_code == 200
     page = response.text
     assert "21.25" in page
+    assert page.count("21 sq ft") >= 1
     assert "needs review" in page.lower()
     _assert_no_leaks(page)
 
 
+def test_t001_book_price_loads(client: TestClient) -> None:
+    response = client.get("/estimate", params={"tenant_id": "t001"})
+    assert response.status_code == 200
+    page = response.text
+    assert "Book price for Quartz: $60.00–$78.00 per sq ft" in page
+    assert 'value="60.00"' in page
+    assert "Price list 2026-11" in page
+    assert "Kitchen sink cutout" in page
+    assert "$200.00" in page
+    _assert_no_leaks(page)
+    marble = client.get("/estimate", params={"tenant_id": "t001", "material_category": "marble"})
+    assert marble.status_code == 200
+    assert "No book price is on file for Marble" in marble.text
+    assert 'name="installed_price"' in marble.text
+    assert 'value="60.00"' not in marble.text
+    _assert_no_leaks(marble.text)
+
+
 def test_missing_size_is_a_form_error(client: TestClient) -> None:
-    response = client.post("/estimate", data=_form(approx_sq_ft=None))
+    response = client.post(
+        "/estimate",
+        data=_form(piece_length_in=None, piece_depth_in=None),
+    )
     assert response.status_code == 422
-    assert "square feet" in response.text.lower()
+    assert "inches" in response.text.lower()
     assert "text/html" in response.headers["content-type"]
 
 
@@ -160,6 +205,9 @@ def test_catalog_budget_options_hide_supplier_costs(tmp_path: Path) -> None:
     assert response.status_code == 200
     page = response.text
     assert "Good" in page and "Better" in page and "Best" in page
+    assert 'class="option option-good"' in page
+    assert 'type="button"' in page
+    assert "data-rate=" in page
     assert "Mont Surfaces" in page
     assert "subject to change" in page.lower()
     assert "Deposit split" in page
@@ -185,6 +233,8 @@ def test_static_assets_and_script_hide_costs(client: TestClient) -> None:
     text = script.text
     assert "sessionStorage" in text
     assert "X-API-Key" in text
+    missing_band = text.split("No book price is on file", 1)[1]
+    assert 'priceInput.value = ""' in missing_band.split("return;", 1)[0]
     assert "console.log" not in text
     _assert_no_leaks(text)
     _assert_no_leaks(css.text)
