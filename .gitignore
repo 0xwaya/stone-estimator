@@ -227,3 +227,6 @@ __marimo__/
 
 # Local databases
 *.db
+
+# Private supplier cost catalogs. Never commit these.
+data/tenants/*/suppliers/

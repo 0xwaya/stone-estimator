@@ -460,7 +460,7 @@ def test_consecutive_sessions_do_not_leak_tenants(pg: Postgres, seed: Seed) -> N
 def test_force_rls_applies_to_non_superuser_owner(pg: Postgres, seed: Seed) -> None:
     del seed
     owner = require_ident(f"{pg.role}_owner")
-    tables = ("api_keys", "customers", "quotes", "tenants")
+    tables = ("api_keys", "customers", "quotes", "supplier_catalogs", "tenants")
     previous: dict[str, str] = {}
     with pg.admin.begin() as conn:
         conn.execute(
@@ -561,16 +561,29 @@ def test_alembic_downgrade_removes_policies_and_upgrade_restores_them(pg: Postgr
             ).scalars()
             return set(rows)
 
-    assert policies(pg.admin) == {"api_keys", "customers", "quotes", "tenants"}
+    assert policies(pg.admin) == {
+        "api_keys",
+        "customers",
+        "quotes",
+        "supplier_catalogs",
+        "tenants",
+    }
     command.downgrade(pg.alembic, "3e3bb823c292")
     try:
         assert policies(pg.admin) == set()
         tables = set(inspect(pg.admin).get_table_names())
         assert {"tenants", "customers", "quotes"} <= tables
         assert "api_keys" not in tables
+        assert "supplier_catalogs" not in tables
         command.downgrade(pg.alembic, "base")
         assert set(inspect(pg.admin).get_table_names()) <= {"alembic_version"}
     finally:
         command.upgrade(pg.alembic, "head")
-    assert policies(pg.admin) == {"api_keys", "customers", "quotes", "tenants"}
+    assert policies(pg.admin) == {
+        "api_keys",
+        "customers",
+        "quotes",
+        "supplier_catalogs",
+        "tenants",
+    }
     assert set(tenant_scoped_table_names()) <= policies(pg.admin)

@@ -21,7 +21,11 @@
         </svg>
         <span>{{ app_name }}</span>
       </a>
+      {% if on_estimate %}
+      <a class="nav-link" href="/">Home</a>
+      {% else %}
       <a class="button button-small" href="/estimate">Estimate</a>
+      {% endif %}
     </div>
   </header>
   <main id="main">

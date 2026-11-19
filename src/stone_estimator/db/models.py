@@ -5,10 +5,12 @@ to another tenant's customer, even by mistake. Postgres row-level security is ap
 by the Alembic migration, not by these classes.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -74,6 +76,31 @@ class QuoteRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approved_by_key_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class SupplierCatalogRow(Base):
+    """One imported supplier catalog for a tenant.
+
+    ``payload`` is the parsed catalog, including supplier costs. It is read
+    only by the estimator on the server. Do not put this column, or any field
+    inside it, into HTML, JavaScript, or a customer-facing response.
+    """
+
+    __tablename__ = "supplier_catalogs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "catalog_id", name="uq_supplier_catalogs_tenant_catalog"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    catalog_id: Mapped[str] = mapped_column(String(128))
+    supplier: Mapped[str] = mapped_column(String(200))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    effective_on: Mapped[date] = mapped_column(Date)
+    payload: Mapped[dict] = mapped_column(JSON)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class ApiKeyRow(Base):

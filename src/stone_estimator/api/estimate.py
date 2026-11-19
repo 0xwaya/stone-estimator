@@ -1,12 +1,13 @@
 """POST /v1/estimate/check: validate and price an estimate request without saving it.
 
-This route does not open a database session and does not require an API key.
-The tenant comes from the request body and must have a price book on disk.
-Saving the result is ``POST /v1/quotes``, which requires ``X-API-Key``.
+This route does not require an API key and does not save a quote. The tenant
+comes from the request body and must have a price book on disk. Supplier
+catalogs are read from Postgres when that tenant has imported rows, and from
+the data directory otherwise. Saving the result is ``POST /v1/quotes``, which
+requires ``X-API-Key``.
 """
 
 from datetime import date
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,6 +29,7 @@ from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, lo
 from stone_estimator.pipeline.pricing import job_sq_ft, price_quote
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import CPA_NOTE, TaxConfigError, TaxTable, load_tax_table
+from stone_estimator.stone.catalog import SupplierCatalog
 from stone_estimator.stone.merge import BALLPARK_DISCLAIMER, SourceListDate
 from stone_estimator.stone.needs_size import (
     cited_stone_needs_size,
@@ -124,7 +126,10 @@ def _empty_budget_payload() -> BudgetOptionsPayload:
 
 
 def budget_payload_for_check(
-    request: QuoteRequest, book: PriceBook, tax_table: TaxTable, data_dir: Path
+    request: QuoteRequest,
+    book: PriceBook,
+    tax_table: TaxTable,
+    catalogs: list[SupplierCatalog],
 ) -> BudgetOptionsPayload | None:
     """Ballpark good / better / best totals from supplier tiers, if any.
 
@@ -132,9 +137,7 @@ def budget_payload_for_check(
     costs, cost-plus build-ups, and price spreads are omitted.
     """
     from stone_estimator.stone.budget import price_budget_options
-    from stone_estimator.stone.catalog import load_active_catalogs
 
-    catalogs = load_active_catalogs(data_dir, request.tenant_id)
     if not catalogs:
         return _empty_budget_payload()
     try:
@@ -267,15 +270,14 @@ def check_estimate(
         return CheckResponse(
             valid=False, errors=[str(exc)], tenant_id=request.tenant_id, stage=stage
         )
-    budget = budget_payload_for_check(request, book, tax_table, settings.data_dir)
+    from stone_estimator.stone.catalog_store import load_estimate_catalogs
+
+    catalogs = load_estimate_catalogs(settings.data_dir, request.tenant_id)
+    budget = budget_payload_for_check(request, book, tax_table, catalogs)
     if stage is EstimateStage.FINAL and (budget is None or not budget.options):
         budget = None
     elif stage is EstimateStage.PRELIMINARY and budget is None:
         budget = _empty_budget_payload()
-
-    from stone_estimator.stone.catalog import load_active_catalogs
-
-    catalogs = load_active_catalogs(settings.data_dir, request.tenant_id)
     option_names: list[str] = []
     if budget is not None:
         for option in budget.options:

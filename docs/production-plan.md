@@ -1,6 +1,6 @@
 # Stone Estimator: production plan
 
-Updated Nov 18, 2026 (ET). **Stack: Python 3.12+ with FastAPI** (branch `scaffold/fastapi`). A Next.js web app was considered and dropped on Nov 17, 2026; there is no JavaScript app in the plan. High-level plan for a standalone estimating and quoting product. For the build instructions coding agents follow, see [HANDOFF.md](../HANDOFF.md).
+Updated Nov 19, 2026 (ET). **Stack: Python 3.12+ with FastAPI, on `main`.** A Next.js app was considered and dropped on Nov 17, 2026. The shop UI is server-rendered (Jinja, one CSS file, one estimate script) and is live at https://stone-estimator.vercel.app. High-level plan for a standalone estimating and quoting product. For the build instructions coding agents follow, see [HANDOFF.md](../HANDOFF.md).
 
 Contents: [Product](#product) · [1. MVP scope](#1-mvp-scope) · [Sales tax](#sales-tax) · [Branding kit](#branding-kit-placeholder) · [2. Stack and architecture](#2-stack-and-architecture) · [3. Data model](#3-data-model) · [4. Deployment](#4-deployment) · [5. Roadmap](#5-roadmap) · [6. Monetization](#6-monetization) · [7. Risks](#7-risks) · [8. Open questions](#8-open-questions) · [Cursor Collaboration Setup](#cursor-collaboration-setup)
 
@@ -54,7 +54,7 @@ Founding-customer offer (suggestion): early contractors lock their launch price 
 | Area | At launch | Later (2027) |
 |---|---|---|
 | Tenancy | Multi-tenant, owner and estimator roles | Finer permissions, SSO |
-| Input | Form intake, pieces with sq ft round-up, paste-intake with confirmation | Drawing takeoff assist, layout input, photo measurements (deferred) |
+| Input | Form intake in inches (length × depth per piece, backsplash height), sq ft round-up per piece, book sell rate filled in. Paste-intake is still a stub | Drawing takeoff assist, layout input, photo measurements (deferred) |
 | Pricing | Deterministic pricing from tenant price books, add-ons, deposit templates, card fee, tax treatment and rates from data, review flags, human approval; first slice of supplier sourcing (good/better/best budget options) | Slab layout and yield, more supplier feeds, generic per-tenant promotions |
 | Output | Branded one-page quote PDF, quote numbering, frozen pricing snapshot | E-signature, customer portal |
 | Delivery | Download or share link; the user sends it | Email from the app, follow-ups |
@@ -96,7 +96,9 @@ Pricing is sourced from Stone Bot's price lists. The first tenant's price book w
 
 Imported: price bands for granite, quartz and quartzite (3cm), sink and add-on prices, cost-plus settings, deposit thresholds, card fee (3%). Gaps: marble band, Chevron category and price, tear-out, edge upgrades and backsplash prices, large-job threshold.
 
-Supplier cost catalogs (what the shop pays) are a separate feed from the contractor price book. They live only under `STONE_ESTIMATOR_DATA_DIR`, never in the repo, and are the source for good/better/best ballpark budget options. Every catalog row keeps the supplier's printed name, code, price, unit, slab size, list, and page; inferred units are marked. The same stone from two suppliers is kept as two entries. A verification script re-extracts each source PDF and reports match rates by name, not costs.
+Supplier cost catalogs (what the shop pays) are a separate feed from the contractor price book. They live only under `STONE_ESTIMATOR_DATA_DIR`, never in the repo, and are the source for good/better/best ballpark budget options. Production loads them from Postgres (`supplier_catalogs`, one row per catalog, forced row-level security) when that tenant has imported rows, and from the data directory otherwise. Import with `python -m stone_estimator.stone.import_db_catalogs` (see [Catalog import runbook](#catalog-import-runbook)). The command and the customer pages never print supplier costs or margins. Every catalog row keeps the supplier's printed name, code, price, unit, slab size, list, and page; inferred units are marked. The same stone from two suppliers is kept as two entries. A verification script re-extracts each source PDF and reports match rates by name, not costs.
+
+The shop form shows the price book's customer sell band (low end prefilled) and each add-on's customer price. Those are quote rates, not supplier costs. On Nov 19, 2026 the live form was loading add-on names and not the band, so no dollar rate appeared until an installed price was typed by hand. That is fixed on this branch. The `example` book is test data. `t001` is the first tenant's book and is in the price-book menu.
 
 ### Client-specific overrides (not core)
 
@@ -169,10 +171,55 @@ Summary (Postgres, every table keyed by tenant, money in integer cents, rates as
 
 ## 4. Deployment
 
-- FastAPI app in a container or a Python serverless runtime. Hosting choice is an open question.
-- Managed Postgres with daily backups; private storage for PDFs.
+- The FastAPI app is deployed on Vercel from `main`: https://stone-estimator.vercel.app. Do not change the Vercel project settings or env vars from an agent. A container image is still optional.
+- Vercel has no hosted database. The default SQLite file does not persist there, so quote save, API keys, and catalog import do nothing useful until `STONE_ESTIMATOR_DATABASE_URL` points at Postgres.
+- Price books in `data/tenants/` (the `example` demo book and `t001`) are in the repo and are what the live form reads today. Supplier YAML is not in the repo and must not be added to the Vercel bundle.
+- Managed Postgres with daily backups (Supabase or Neon). Private storage for PDFs is still open.
 - Secrets in the host's environment settings only. `.env.example` holds names, never values.
 - CI runs ruff and pytest on every pull request.
+
+### Catalog import runbook
+
+Edward runs this from a machine that already has the private supplier YAML. Nothing in this list is committed. Do not paste the URLs into the repo, a PR, or a chat log that gets archived with the code.
+
+1. Choose Supabase or Neon. Create a database. Both speak `postgresql+psycopg`.
+2. Use a direct or session connection on port 5432. Do not use a transaction-mode pooler (Supabase's 6543 pooler). The app sets `app.tenant_id` for the transaction, and a transaction pooler can drop that.
+3. Two URLs:
+   - Owner URL, for Alembic only (`STONE_ESTIMATOR_MIGRATION_DATABASE_URL`). This role can create the app role and policies.
+   - App URL (`STONE_ESTIMATOR_DATABASE_URL`). User `stone_estimator_app` (or `STONE_ESTIMATOR_APP_DB_ROLE`), `NOSUPERUSER`, `NOBYPASSRLS`. The migration creates the role. Set its password with `ALTER ROLE` outside the repo. This is the URL Vercel should get.
+4. On the machine with the private data directory:
+
+```bash
+pip install -e '.[postgres]'
+export STONE_ESTIMATOR_MIGRATION_DATABASE_URL='postgresql+psycopg://OWNER:PASSWORD@HOST:5432/DB'
+export STONE_ESTIMATOR_DATABASE_URL='postgresql+psycopg://stone_estimator_app:PASSWORD@HOST:5432/DB'
+alembic upgrade head
+python -m stone_estimator.stone.import_db_catalogs \
+  --tenant t001 \
+  --data-dir "$STONE_ESTIMATOR_DATA_DIR"
+python -m stone_estimator.keys create --tenant t001 --name "shop laptop"
+```
+
+The import prints how many catalogs and items were written. It does not print prices. If it prints `no supplier catalogs were imported`, the YAML is not at `tenants/t001/suppliers/*.yaml` under that data directory. PDF-to-YAML is the older command `python -m stone_estimator.stone.import_catalog` and also writes only into the private directory.
+
+5. In the Vercel project (Edward, not an agent): set `STONE_ESTIMATOR_DATABASE_URL` to the app URL. Optionally set `STONE_ESTIMATOR_DEFAULT_TENANT=t001` so the form opens on that book instead of `example`. Redeploy so the new env is picked up. Do not set the owner URL on Vercel. Do not upload supplier YAML.
+6. Open `/estimate`, choose `t001`. The quartz book price should read from `data/tenants/t001/pricebook.yaml` (about $60.00–$78.00 per sq ft at 3 cm, as of the Nov 11, 2026 list). After the import, a preliminary estimate with no installed price also shows good / better / best. Those totals are customer prices. The page must not show supplier unit costs.
+7. The large-job cutoff is still unset. Set `terms.large_job_min_sq_ft` or `terms.large_job_min_cents` in the tenant price book when Edward decides it. Until then, a repeat customer on a job that might be "larger" is flagged `needs_review: large-job cutoff unset`. Lump sum at 10 sq ft or under, 50/50 for repeat customers, and 60/40 for a new contractor stay in effect.
+
+### Upgrade plan (to Dec 28, 2026)
+
+| Order | What | Blocked on |
+|---|---|---|
+| 1 | Postgres, migrations, catalog import, API key, default tenant | Edward, runbook above |
+| 2 | Confirm the t001 price book. Set the large-job cutoff | Edward |
+| 3 | Stripe payment link for the card total only. Cash/Zelle stays the base price | Database, and Edward's Stripe account |
+| 4 | Branding file for PDF output, outside the repo | Edward locates the kit |
+| 5 | Marble band, Chevron, backsplash, edge, and tear-out prices | Edward |
+| 6 | CPA sign-off, then `CPA_CONFIRMED` | CPA |
+| 7 | Paste intake that the user confirms before pricing | None, after 1–2 |
+| Later | Drawings, email, general-contractor trades | After launch |
+
+What this branch already changed: book prices and add-on prices show on `/estimate`, dimensions are inches, the header no longer uses a translucent blur bar, and supplier catalogs have a Postgres path with a file fallback. What it did not change: Vercel env, the unset large-job cutoff, or any real supplier file.
 
 ## 5. Roadmap
 
@@ -226,7 +273,7 @@ None of these is stone- or countertop-specific. Suggested tiers are in the [Prod
 5. **Ohio county rate config:** confirm the counties to support and who updates rates each quarter.
 6. **Pricing import:** confirm the imported price book; add the marble band and tear-out, edge-upgrade and backsplash prices.
 7. **Branding kit:** where it is.
-8. **Hosting / deploy target** for the FastAPI app, and Postgres row-level security.
+8. **Database host:** Supabase or Neon. The app host is Vercel. Postgres row-level security is in the migrations, including `supplier_catalogs`. The production URL is not set.
 9. **Product name.**
 10. **Large-job cutoff** so 60/40 can be applied automatically on larger jobs. The new-vs-repeat field (`customer_relationship`) is in place.
 11. **Supplier lists:** confirm the unit on each book when the page does not print one; add further suppliers as files arrive.
@@ -259,7 +306,7 @@ src/stone_estimator/pipeline/models.py. Keep ruff and pytest green.
 
 ### File tree
 
-Current tree (branch `scaffold/fastapi`):
+Current tree (`main`, plus the shop UI and catalog import on the open branch):
 
 ```text
 .
@@ -272,10 +319,11 @@ Current tree (branch `scaffold/fastapi`):
 ├── HANDOFF.md, README.md, STATUS.md, docs/production-plan.md
 ├── pyproject.toml
 ├── src/stone_estimator/
-│   ├── main.py                 # FastAPI app: GET /health, POST /v1/estimate/check
+│   ├── main.py                 # FastAPI app: /health, /v1/estimate/check, /, /estimate
 │   ├── config.py               # STONE_ESTIMATOR_* settings (data dir, database URL)
-│   ├── api/estimate.py         # check endpoint
+│   ├── api/estimate.py         # check endpoint (DB catalogs, else YAML)
 │   ├── db/                     # SQLAlchemy models, session, tenant-scoped repository
+│   ├── web/                    # shop pages, inch intake, book prices
 │   └── pipeline/
 │       ├── models.py           # QuoteRequest, LineItem, Quote, BrandProfile, enums
 │       ├── materials.py        # Corian default rule

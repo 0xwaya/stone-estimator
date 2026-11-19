@@ -8,9 +8,9 @@ This is the first product on a shared estimating engine. A general contractor es
 - Pricing and review are deterministic code. An AI model is used only to turn free-text intake into a draft that the user confirms.
 - Branding is applied only at render time, from the tenant's `BrandProfile`.
 
-Built with **Python 3.12+ and FastAPI** (a Next.js app was considered and dropped).
+Built with **Python 3.12+ and FastAPI** (a Next.js app was considered and dropped). The app on `main` is what Vercel serves.
 
-Status (Nov 18, 2026): prototype. Pricing engine (rate and cost-plus, integer cents), tax treatment, deposit terms, Corian rule, quote PDF render, tenant-scoped database, per-tenant API keys, and the quote save/approve/PDF routes are implemented and tested; past quotes are reproduced to the cent. Supplier catalogs feed three budget totals on `POST /v1/estimate/check` when present. Intake and deployment are next. That check route still prices without saving and without an API key.
+Status (Nov 19, 2026): the pricing engine, tax treatment, deposit terms, Corian rule, quote PDF, tenant-scoped database, API keys, and quote save/approve/PDF routes are implemented and tested. The shop-facing pages are live at [https://stone-estimator.vercel.app](https://stone-estimator.vercel.app) (`/` and `/estimate`). The estimate form takes every dimension in inches, converts to square feet, and fills the installed price from the tenant price book. Supplier good/better/best totals appear only when that tenant's catalogs are available: from Postgres if they have been imported, otherwise from `STONE_ESTIMATOR_DATA_DIR`. Production has no hosted database yet, and the private supplier YAML is not on Vercel, so those options stay empty until the import below is run. `POST /v1/estimate/check` still prices without saving and without an API key. Paste-intake (`parse_intake`) is still a stub.
 
 > **Tax logic: CPA must confirm before it ships. Not tax or legal advice.** See [docs/production-plan.md#sales-tax](docs/production-plan.md#sales-tax).
 
@@ -38,10 +38,42 @@ alembic upgrade head            # creates the local SQLite database (STONE_ESTIM
 uvicorn stone_estimator.main:app --reload
 ```
 
-Then open http://127.0.0.1:8000/docs. Endpoints:
+Then open http://127.0.0.1:8000/ for the shop pages, or http://127.0.0.1:8000/docs for the API.
+
+## Web app
+
+| Page | What it does |
+|---|---|
+| `GET /` | Product home. No shop name or logo. |
+| `GET` and `POST /estimate` | Inch intake. Loads the price book's sell rate and add-on prices. Prices the job on submit. |
+
+Pieces are length × depth in inches. A backsplash is a height in inches; its length is the pieces added together. Each piece, including the splash, is rounded up to a whole square foot (`length × depth / 144`, then ceil). The installed price starts at the low end of the material's book band. Clear it to skip the firm total and keep a supplier ballpark only. Cash or Zelle is the base total. The card fee comes from that price book (the first tenant's book is 3%). Supplier costs and margins are not rendered.
+
+The form opens on `STONE_ESTIMATOR_DEFAULT_TENANT` (default `example`, the demo book in this repo). `t001` is the first tenant's price book, also in the repo, and is listed in the price-book menu. It is not selected until that setting is changed. `example` uses test rates, including a 2.5% card fee. Do not send a customer a total from the example book.
+
+## Import supplier catalogs
+
+Supplier cost lists stay out of git. Put them in `STONE_ESTIMATOR_DATA_DIR/tenants/<id>/suppliers/*.yaml` (the existing PDF importer writes that shape). Then load them into Postgres. The command prints counts only.
+
+```bash
+pip install -e '.[postgres]'
+# Owner URL: can create the app role and policies. Not the Vercel runtime URL.
+export STONE_ESTIMATOR_MIGRATION_DATABASE_URL='postgresql+psycopg://OWNER:PASSWORD@HOST:5432/DB'
+# App URL: the non-owner role. This is what Vercel should use.
+export STONE_ESTIMATOR_DATABASE_URL='postgresql+psycopg://stone_estimator_app:PASSWORD@HOST:5432/DB'
+alembic upgrade head
+python -m stone_estimator.stone.import_db_catalogs \
+  --tenant t001 \
+  --data-dir "$STONE_ESTIMATOR_DATA_DIR"
+python -m stone_estimator.keys create --tenant t001 --name "shop laptop"
+```
+
+The estimator reads `supplier_catalogs` for that tenant when the table has rows, and falls back to the YAML directory when it does not. A missing or empty database does not fail the estimate. The step-by-step for production is in [docs/production-plan.md](docs/production-plan.md#catalog-import-runbook).
+
+Endpoints:
 
 - `GET /health` (public)
-- `POST /v1/estimate/check`: validates and prices an estimate request without saving it and without an API key. Send `stage` (`preliminary` or `final`; default is preliminary when no drawing or measured takeoff is attached). A preliminary estimate accepts a rough size (`approx_sq_ft`, or `approx_linear_ft` plus `approx_depth_in`) and leads with three ballpark budget options from merged supplier lists, labeled as subject to change and to be confirmed with the supplier. A final estimate uses a measured takeoff (pieces or `sq_ft_override`) and the price book; budget options are optional. Deposit and card-fee rules are the same in both stages: send `customer_relationship` (`new` or `repeat`) plus `customer_type` (`homeowner`, `contractor`, or `business`) so terms can be picked automatically (lump sum at 10 sq ft or less, 50/50 for a repeat customer, 60/40 for a new contractor or a larger job). A 3% card fee (first tenant) applies only on a Stripe card link; cash or Zelle is the base total. Each budget option cites the exact supplier color name, list, and page, plus an `also_available_from` list when other suppliers carry the same stone. Supplier unit costs are never returned.
+- `POST /v1/estimate/check`: validates and prices an estimate request without saving it and without an API key. Send `stage` (`preliminary` or `final`; default is preliminary when no drawing or measured takeoff is attached). A preliminary estimate accepts pieces in inches, or a rough size (`approx_sq_ft`, or `approx_linear_ft` plus `approx_depth_in`). It leads with three ballpark budget options when supplier catalogs are in the database or the data directory. A final estimate uses a measured takeoff (pieces or `sq_ft_override`) and the price book; budget options are optional. Deposit and card-fee rules are the same in both stages: send `customer_relationship` (`new` or `repeat`) plus `customer_type` (`homeowner`, `contractor`, or `business`) so terms can be picked automatically (lump sum at 10 sq ft or less, 50/50 for a repeat customer, 60/40 for a new contractor or a larger job). The card fee is the tenant's `payment.card_fee_bps` and applies only as a displayed card total; cash or Zelle is the base total. Each budget option cites the supplier color name, list, and page. Supplier unit costs are never returned.
 - `POST /v1/quotes`: same JSON body as the check endpoint. Prices it again and stores a draft. The row keeps the price-list id and the inputs, so a later PDF is the saved quote, not a new price.
 - `GET /v1/quotes` and `GET /v1/quotes/{id}`: the tenant's quotes.
 - `POST /v1/quotes/{id}/approve`: human approval. A high-severity review flag refuses it.
@@ -95,9 +127,10 @@ ruff format --check .
 │   ├── api/quotes.py               # save, list, get, approve, PDF
 │   ├── keys.py                     # hashed tenant API keys; python -m stone_estimator.keys
 │   ├── db/                         # SQLAlchemy models, session, tenant-scoped repository
+│   ├── web/                        # /, /estimate, templates, CSS, JS
 │   ├── pipeline/                   # models, materials, terms, pricebook, pricing, tax,
 │   │                               # review, render, intake (stub)
-│   └── stone/                      # stone-only product module (supplier catalogs, tiers)
+│   └── stone/                      # catalogs, tiers, YAML import, Postgres import
 └── tests/                          # unit, golden past quotes, tax, render, db, api, guards
 ```
 
@@ -111,6 +144,9 @@ Settings are read from environment variables prefixed with `STONE_ESTIMATOR_` (o
 |---|---|---|
 | `STONE_ESTIMATOR_ENVIRONMENT` | `development` | `development`, `test` or `production` |
 | `STONE_ESTIMATOR_LOG_LEVEL` | `INFO` | |
-| `STONE_ESTIMATOR_DATA_DIR` | `data` | Tax rates, per-tenant price books / branding, and (outside the repo) supplier catalogs |
-| `STONE_ESTIMATOR_DATABASE_URL` | `sqlite:///./stone_estimator.db` | Use `postgresql+psycopg://...` in production (`pip install -e '.[postgres]'`) |
+| `STONE_ESTIMATOR_DATA_DIR` | `data` | Tax rates, per-tenant price books / branding, and (outside the repo) supplier catalogs. A relative path is resolved from the working directory, then from the checkout |
+| `STONE_ESTIMATOR_DEFAULT_TENANT` | `example` | Price book the estimate form opens on. Set `t001` for the first tenant |
+| `STONE_ESTIMATOR_DATABASE_URL` | `sqlite:///./stone_estimator.db` | Use `postgresql+psycopg://...` as the non-owner app role in production (`pip install -e '.[postgres]'`). SQLite does not persist on Vercel |
+| `STONE_ESTIMATOR_MIGRATION_DATABASE_URL` | empty | Owner URL for `alembic upgrade`. Empty uses `DATABASE_URL` |
+| `STONE_ESTIMATOR_APP_DB_ROLE` | `stone_estimator_app` | Postgres role the migration grants. Must match the role in `DATABASE_URL` |
 | `STONE_ESTIMATOR_API_KEY` | empty | Optional bootstrap key. Sent by the client as `X-API-Key`. The app stores only the hash |
