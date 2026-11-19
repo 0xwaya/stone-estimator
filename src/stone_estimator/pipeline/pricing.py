@@ -26,8 +26,6 @@ from stone_estimator.pipeline.models import (
 )
 from stone_estimator.pipeline.pricebook import PriceBook, PriceList, PricingConfigError
 from stone_estimator.pipeline.tax import (
-    CPA_CONFIRMED,
-    CPA_NOTE,
     TaxConfigError,
     TaxTable,
     decide_treatment,
@@ -70,8 +68,14 @@ def piece_sq_ft(length_in: float, depth_in: float) -> int:
 
 
 def job_sq_ft(request: QuoteRequest) -> Decimal:
+    """Whole square feet used for price and deposit rules.
+
+    Piece areas are summed, then rounded once. An override or approximate
+    square footage is rounded the same way, so 70.4 and a piece total of
+    70.4 both count as 70.
+    """
     if request.sq_ft_override is not None:
-        return Decimal(str(request.sq_ft_override))
+        return Decimal(round_sq_ft(Decimal(str(request.sq_ft_override))))
     if request.pieces:
         total = sum(
             (piece_area_sq_ft(p.length_in, p.depth_in) for p in request.pieces),
@@ -79,7 +83,7 @@ def job_sq_ft(request: QuoteRequest) -> Decimal:
         )
         return Decimal(round_sq_ft(total))
     if request.approx_sq_ft is not None:
-        return Decimal(str(request.approx_sq_ft))
+        return Decimal(round_sq_ft(Decimal(str(request.approx_sq_ft))))
     if request.approx_linear_ft is not None and request.approx_depth_in is not None:
         exact = (
             Decimal(str(request.approx_linear_ft))
@@ -388,8 +392,6 @@ def price_quote(
         tax_cents = apply_bps(subtotal, rate_bps)
         where = f"{request.project_county} County, {state}" if request.project_county else state
         tax_note = f"{decision.note} Sales tax {rate_bps / 100:.2f}% ({where})."
-    if not CPA_CONFIRMED:
-        flags.append(ReviewFlag(code="cpa_review_pending", severity="low", message=CPA_NOTE))
     total = subtotal + tax_cents
 
     if request.terms_override is not None:

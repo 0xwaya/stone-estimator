@@ -257,6 +257,13 @@ class Quote(BaseModel):
     approved: bool = False
 
 
+class BrandTerm(BaseModel):
+    """One bullet in the quote's terms block. ``body`` may use ``{placeholders}``."""
+
+    title: str
+    body: str
+
+
 class BrandProfile(BaseModel):
     """Per-tenant branding, applied only when a quote is rendered.
 
@@ -265,6 +272,14 @@ class BrandProfile(BaseModel):
 
     company_name: str
     legal_name: str | None = None
+    wordmark: str | None = Field(
+        default=None,
+        description="Header line 1. Defaults to company_name in capitals.",
+    )
+    wordmark_sub: str | None = Field(
+        default=None,
+        description="Header line 2, small caps under the wordmark.",
+    )
     tagline: str | None = None
     logo_url: HttpUrl | None = None
     logo_path: str | None = Field(default=None, description="Local logo image (PNG/JPG)")
@@ -272,12 +287,25 @@ class BrandProfile(BaseModel):
     accent_color: str = Field(default="#6B7280", pattern=r"^#[0-9A-Fa-f]{6}$")
     heading_font: str | None = None
     body_font: str | None = None
+    # Exact files inside brand/, preferred over name matching. Name matching
+    # skips *VariableFont* files, which render a light default instance.
+    heading_font_file: str | None = None
+    body_font_file: str | None = None
+    body_bold_font_file: str | None = None
     contact_email: str | None = None
     contact_phone: str | None = None
     website: HttpUrl | None = None
     address: str | None = None
     quote_number_prefix: str = "Q"
     closing_text: str | None = None
+    cash_note: str | None = Field(
+        default=None,
+        description="Optional note under Cash or Zelle on the payment box.",
+    )
+    terms: list[BrandTerm] = Field(
+        default_factory=list,
+        description="Terms bullets. A payment bullet from the quote schedule is always added.",
+    )
     mark_placement: str | None = Field(
         default=None,
         description="Branding-kit slot: where a secondary mark (e.g. a chevron) sits; TBD",

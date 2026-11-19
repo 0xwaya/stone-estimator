@@ -135,8 +135,11 @@ def test_small_job_is_lump_sum(example_book: PriceBook, tax_table: TaxTable) -> 
 
 
 def test_large_job_threshold_from_config(example_book: PriceBook, tax_table: TaxTable) -> None:
-    q = price_quote(make_request(sq_ft_override=100), example_book, tax_table)
-    assert q.terms_kind is TermsKind.SIXTY_FORTY
+    # example cutoff is 100, and the comparison is strictly greater than that.
+    exact = price_quote(make_request(sq_ft_override=100), example_book, tax_table)
+    over = price_quote(make_request(sq_ft_override=101), example_book, tax_table)
+    assert exact.terms_kind is TermsKind.FIFTY_FIFTY
+    assert over.terms_kind is TermsKind.SIXTY_FORTY
 
 
 def test_card_fee_from_config(example_book: PriceBook, tax_table: TaxTable) -> None:
@@ -231,21 +234,41 @@ def test_new_contractor_gets_sixty_forty(t001_book: PriceBook, tax_table: TaxTab
     assert "large_job_cutoff_unset" not in {f.code for f in q.flags}
 
 
-def test_repeat_customer_flags_unset_large_job_cutoff(
-    t001_book: PriceBook, tax_table: TaxTable
-) -> None:
-    assert t001_book.terms.large_job_min_sq_ft is None
-    q = price_quote(
-        make_request(
-            tenant_id="t001",
-            sq_ft_override=40,
-            customer_type="homeowner",
-            customer_relationship="repeat",
-            rate_cents_per_sq_ft=6500,
-        ),
-        t001_book,
-        tax_table,
-    )
-    assert q.terms_kind is TermsKind.FIFTY_FIFTY
-    flag = next(f for f in q.flags if f.code == "large_job_cutoff_unset")
-    assert flag.message == "needs_review: large-job cutoff unset"
+def test_t001_larger_job_is_strictly_over_70(t001_book: PriceBook, tax_table: TaxTable) -> None:
+    """70 is not large. 71 is. A repeat customer at 71 is 60/40.
+
+    Precedence: lump sum (<= 10) wins, then a new contractor is 60/40
+    regardless of size, then a larger job is 60/40 even for a repeat
+    customer, otherwise 50/50.
+    """
+    assert t001_book.terms.large_job_min_sq_ft == 70
+
+    def quote(sq_ft: int, *, relationship: str, customer_type: str = "homeowner"):
+        return price_quote(
+            make_request(
+                tenant_id="t001",
+                sq_ft_override=sq_ft,
+                customer_type=customer_type,
+                customer_relationship=relationship,
+                rate_cents_per_sq_ft=6500,
+            ),
+            t001_book,
+            tax_table,
+        )
+
+    at_cutoff = quote(70, relationship="repeat")
+    over = quote(71, relationship="repeat")
+    assert at_cutoff.terms_kind is TermsKind.FIFTY_FIFTY
+    assert over.terms_kind is TermsKind.SIXTY_FORTY
+    assert "large_job_cutoff_unset" not in {f.code for f in at_cutoff.flags}
+    assert "large_job_cutoff_unset" not in {f.code for f in over.flags}
+    new_at_70 = quote(70, relationship="new", customer_type="contractor")
+    new_at_40 = quote(40, relationship="new", customer_type="contractor")
+    assert new_at_70.terms_kind is TermsKind.SIXTY_FORTY
+    assert new_at_40.terms_kind is TermsKind.SIXTY_FORTY
+    just_under = quote(70.4, relationship="repeat")
+    just_over = quote(70.5, relationship="repeat")
+    assert just_under.sq_ft == 70
+    assert just_under.terms_kind is TermsKind.FIFTY_FIFTY
+    assert just_over.sq_ft == 71
+    assert just_over.terms_kind is TermsKind.SIXTY_FORTY

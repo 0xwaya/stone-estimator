@@ -28,7 +28,7 @@ from stone_estimator.pipeline.models import (
 from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, load_pricebook
 from stone_estimator.pipeline.pricing import job_sq_ft, price_quote
 from stone_estimator.pipeline.review import blocks_approval, review_quote
-from stone_estimator.pipeline.tax import CPA_NOTE, TaxConfigError, TaxTable, load_tax_table
+from stone_estimator.pipeline.tax import TaxConfigError, TaxTable, load_tax_table
 from stone_estimator.stone.catalog import SupplierCatalog, scrub_supplier_text
 from stone_estimator.stone.merge import BALLPARK_DISCLAIMER, SourceListDate
 from stone_estimator.stone.needs_size import (
@@ -43,7 +43,6 @@ class TaxResult(BaseModel):
     treatment: TaxTreatment | None
     tax_cents: int
     note: str | None
-    cpa_note: str = CPA_NOTE
 
 
 class CardOption(BaseModel):

@@ -2,11 +2,28 @@
 # (STONE_ESTIMATOR_TENANT_DATA_DIR) and is applied only when a PDF is rendered.
 company_name: "Example Countertops Co"
 legal_name: "Example Countertops LLC"
+wordmark: "EXAMPLE COUNTERTOPS"
+wordmark_sub: "SAMPLE STUDIO"
 tagline: "Sample tagline"
 primary_color: "#1F2937"
 accent_color: "#B45309"
+# Font files and the logo live in brand/ next to this file. A real tenant keeps
+# that folder outside the repo. Exact files are preferred; name matching skips
+# files whose names contain VariableFont.
+heading_font: "Cormorant Garamond"
+body_font: "Manrope"
+# heading_font_file: CormorantGaramond-Regular.ttf
+# body_font_file: Manrope-Regular.ttf
+# body_bold_font_file: Manrope-Bold.ttf
 contact_email: "quotes@example.com"
 contact_phone: "(555) 010-0000"
+website: "https://example.com/"
 address: "100 Example Ave, Sampletown, OH 00000"
 quote_number_prefix: "EX"
 closing_text: "Thank you for the opportunity."
+cash_note: "Base price."
+terms:
+  - title: "Validity"
+    body: "This quote follows the date printed above."
+  - title: "Card payments"
+    body: "A card adds {card_fee_pct} ({card_fee}). The card total is {card_total}."

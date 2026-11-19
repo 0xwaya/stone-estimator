@@ -19,7 +19,7 @@ from stone_estimator.db.deps import TenantContext, require_api_key
 from stone_estimator.db.models import QuoteRow
 from stone_estimator.db.repository import NotFound, TenantRepository
 from stone_estimator.pipeline.models import Quote, QuoteRequest
-from stone_estimator.pipeline.pricebook import PricingConfigError, load_pricebook
+from stone_estimator.pipeline.pricebook import PricingConfigError, load_pricebook, tenant_dir
 from stone_estimator.pipeline.pricing import price_quote
 from stone_estimator.pipeline.render import RenderError, load_brand_profile, render_quote_pdf
 from stone_estimator.pipeline.review import blocks_approval, review_quote
@@ -141,7 +141,12 @@ def quote_pdf(quote_id: int, ctx: Auth, settings: SettingsDep, draft: bool = Fal
         raise HTTPException(status_code=409, detail="quote is not approved")
     try:
         brand = load_brand_profile(settings.data_dir, ctx.tenant_id)
-        pdf = render_quote_pdf(quote, brand, allow_draft=not quote.approved)
+        pdf = render_quote_pdf(
+            quote,
+            brand,
+            allow_draft=not quote.approved,
+            brand_dir=tenant_dir(settings.data_dir, ctx.tenant_id),
+        )
     except RenderError as exc:
         message = str(exc)
         status = 409 if "not approved" in message else 404

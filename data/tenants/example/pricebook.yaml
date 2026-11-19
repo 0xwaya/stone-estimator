@@ -23,7 +23,7 @@ cost_plus:
   small_job_max_sq_ft: 30
 terms:
   small_job_max_sq_ft: 10
-  large_job_min_sq_ft: 100
+  large_job_min_sq_ft: 100  # large only when sq ft is strictly greater than this
   large_job_min_cents: null
 payment:
   card_fee_bps: 250

@@ -111,6 +111,28 @@ def test_repeat_customer_is_fifty_fifty_when_cutoff_unset() -> None:
     )
 
 
+def test_sq_ft_cutoff_is_strictly_greater() -> None:
+    common = dict(
+        total_cents=200_000,
+        small_job_max_sq_ft=10,
+        large_job_min_sq_ft=70,
+        customer_relationship=CustomerRelationship.REPEAT,
+    )
+    assert select_terms_for_job(70, **common) is FIFTY_FIFTY
+    assert select_terms_for_job(71, **common) is SIXTY_FORTY
+    assert (
+        select_terms_for_job(
+            70,
+            200_000,
+            small_job_max_sq_ft=10,
+            large_job_min_sq_ft=70,
+            customer_relationship=CustomerRelationship.NEW,
+            is_contractor=True,
+        )
+        is SIXTY_FORTY
+    )
+
+
 def test_repeat_customer_large_job_is_sixty_forty() -> None:
     assert (
         select_terms_for_job(

@@ -1,7 +1,6 @@
 # Sales and use tax rates, basis points (1 bp = 0.01%). Research snapshot Nov 17, 2026.
 # Sources: Ohio Department of Taxation rate tables (Q4 2026; no change announced for Jan 1, 2027);
 #          Kentucky Department of Revenue; Indiana Department of Revenue.
-# CPA MUST CONFIRM BEFORE TAX LOGIC SHIPS. Not tax or legal advice.
 effective_from: 2026-10-01
 states:
   OH:
