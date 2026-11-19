@@ -28,7 +28,7 @@ from stone_estimator.pipeline.models import (
     QuoteRequest,
 )
 from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, load_pricebook
-from stone_estimator.pipeline.pricing import piece_sq_ft
+from stone_estimator.pipeline.pricing import round_sq_ft
 
 # Used when the form leaves a quote detail blank so a ballpark can still run.
 # Saving refuses these sentinels until a person fills the real values in.
@@ -393,18 +393,17 @@ def _size_note(pieces: list[dict]) -> str:
     if not pieces:
         return ""
     parts: list[str] = []
-    total = 0
+    total = Decimal(0)
     for piece in pieces:
         length = Decimal(str(piece["length_in"]))
         depth = Decimal(str(piece["depth_in"]))
         exact = inches_to_sq_ft(length, depth)
-        billed = piece_sq_ft(piece["length_in"], piece["depth_in"])
-        total += billed
+        total += exact
         parts.append(
-            f"{piece['label']} {_plain(length)} × {_plain(depth)} in "
-            f"({_plain(exact)} sq ft, billed as {billed})"
+            f"{piece['label']} {_plain(length)} × {_plain(depth)} in ({_plain(exact)} sq ft)"
         )
-    return f"About {total} sq ft. " + "; ".join(parts) + "."
+    rounded = round_sq_ft(total)
+    return f"{rounded} sq ft. " + "; ".join(parts) + "."
 
 
 def prepare_form(

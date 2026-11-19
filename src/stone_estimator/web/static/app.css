@@ -412,6 +412,20 @@ input::placeholder { color: #6f665e; }
   border: 1px solid var(--line);
 }
 
+button.option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button.option.is-selected {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
 .option-good { background: var(--good); }
 .option-better { background: var(--better); }
 .option-best { background: var(--best); border-color: var(--copper); }

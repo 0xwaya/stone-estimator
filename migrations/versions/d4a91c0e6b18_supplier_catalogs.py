@@ -53,8 +53,9 @@ def upgrade() -> None:
         return
     role = require_ident(get_settings().app_db_role)
     table = require_ident("supplier_catalogs")
+    sequence = require_ident("supplier_catalogs_id_seq")
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {table} TO {role}")
-    op.execute(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {role}")
+    op.execute(f"GRANT USAGE, SELECT ON SEQUENCE {sequence} TO {role}")
     _enable_tenant_policy(table, role)
 
 
@@ -67,6 +68,8 @@ def downgrade() -> None:
         op.execute(f"DROP POLICY IF EXISTS {POLICY} ON {table}")
         op.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")
+        sequence = require_ident("supplier_catalogs_id_seq")
+        op.execute(f"REVOKE ALL ON SEQUENCE {sequence} FROM {role}")
         op.execute(f"REVOKE ALL ON TABLE {table} FROM {role}")
     op.drop_index("ix_supplier_catalogs_tenant_id", table_name="supplier_catalogs")
     op.drop_table("supplier_catalogs")

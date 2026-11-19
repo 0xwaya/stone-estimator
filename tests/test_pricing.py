@@ -11,9 +11,16 @@ from stone_estimator.pipeline.tax import TaxConfigError, TaxTable
 from tests.conftest import make_request
 
 
-def test_piece_rounds_up_to_whole_sq_ft() -> None:
+def test_piece_rounds_half_up_to_whole_sq_ft() -> None:
+    from decimal import Decimal
+
+    from stone_estimator.pipeline.pricing import round_sq_ft
+
     assert piece_sq_ft(53, 19) == 7  # 6.99 -> 7
     assert piece_sq_ft(144, 12) == 12  # exact
+    assert piece_sq_ft(63, 24) == 11  # 10.5 -> 11
+    assert round_sq_ft(Decimal("10.49")) == 10
+    assert round_sq_ft(Decimal("10.50")) == 11
 
 
 def test_round_half_up() -> None:
@@ -34,12 +41,13 @@ def test_rate_mode_basic(example_book: PriceBook, tax_table: TaxTable) -> None:
 
 def test_pieces_drive_sq_ft(example_book: PriceBook, tax_table: TaxTable) -> None:
     pieces = [
-        {"area": "Kitchen", "label": "Run", "length_in": 120, "depth_in": 25.5},  # 21.25 -> 22
+        {"area": "Kitchen", "label": "Run", "length_in": 120, "depth_in": 25.5},  # 21.25
         {"area": "Kitchen", "label": "Island", "length_in": 96, "depth_in": 36},  # 24
     ]
     q = price_quote(make_request(sq_ft_override=None, pieces=pieces), example_book, tax_table)
-    assert q.sq_ft == 46
-    assert q.subtotal_cents == 46 * 5500
+    # 21.25 + 24 = 45.25, rounded half up once to 45.
+    assert q.sq_ft == 45
+    assert q.subtotal_cents == 45 * 5500
 
 
 def test_no_sq_ft_is_an_error(example_book: PriceBook, tax_table: TaxTable) -> None:

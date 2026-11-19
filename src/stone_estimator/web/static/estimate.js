@@ -1,9 +1,14 @@
 (function () {
-  function billedSqFt(lengthIn, depthIn) {
-    var exact = (lengthIn * depthIn) / 144;
-    var whole = Math.floor(exact + 1e-9);
-    if (Math.abs(exact - whole) < 1e-6) return whole;
-    return whole + 1;
+  function exactSqFt(lengthIn, depthIn) {
+    return (lengthIn * depthIn) / 144;
+  }
+
+  function roundHalfUp(area) {
+    var milli = Math.round(area * 1000);
+    var whole = Math.floor(milli / 1000);
+    var frac = milli - whole * 1000;
+    if (frac >= 500) return whole + 1;
+    return whole < 0 ? 0 : whole;
   }
 
   function exactText(lengthIn, depthIn) {
@@ -42,8 +47,8 @@
         var lengthIn = numberValue(row.querySelector("[name=piece_length_in]"));
         var depthIn = numberValue(row.querySelector("[name=piece_depth_in]"));
         if (!isFinite(lengthIn) || !isFinite(depthIn)) return;
-        var sq = billedSqFt(lengthIn, depthIn);
-        total += sq;
+        var exact = exactSqFt(lengthIn, depthIn);
+        total += exact;
         lengths += lengthIn;
         count += 1;
         parts.push(
@@ -55,15 +60,13 @@
             depthIn +
             " in (" +
             exactText(lengthIn, depthIn) +
-            " sq ft, billed as " +
-            sq +
-            ")"
+            " sq ft)"
         );
       });
       var height = numberValue(splash);
       if (isFinite(height) && lengths > 0) {
-        var splashSq = billedSqFt(lengths, height);
-        total += splashSq;
+        var splashExact = exactSqFt(lengths, height);
+        total += splashExact;
         parts.push(
           "Backsplash " +
             lengths +
@@ -71,16 +74,14 @@
             height +
             " in (" +
             exactText(lengths, height) +
-            " sq ft, billed as " +
-            splashSq +
-            ")"
+            " sq ft)"
         );
       }
       if (!count) {
         note.textContent = "Enter length and depth in inches. Square feet are calculated for you.";
         return;
       }
-      note.textContent = "About " + total + " sq ft. " + parts.join("; ") + ".";
+      note.textContent = roundHalfUp(total) + " sq ft. " + parts.join("; ") + ".";
     }
 
     function bindRemove(row) {
@@ -173,6 +174,39 @@
       });
     }
     material.addEventListener("change", render);
+  }
+
+  function setupTierChoice() {
+    var buttons = document.querySelectorAll("button.option[data-tier]");
+    var price = document.getElementById("installed_price");
+    var color = document.getElementById("material_name");
+    var status = document.getElementById("tier-choice");
+    var firm = document.querySelector(".firm .price");
+    if (!buttons.length) return;
+    buttons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        buttons.forEach(function (other) {
+          other.classList.remove("is-selected");
+          other.setAttribute("aria-pressed", "false");
+        });
+        button.classList.add("is-selected");
+        button.setAttribute("aria-pressed", "true");
+        if (price && button.dataset.rate) {
+          price.value = button.dataset.rate;
+          price.removeAttribute("data-book-filled");
+          price.removeAttribute("data-book-value");
+        }
+        if (color && button.dataset.color) color.value = button.dataset.color;
+        if (firm && button.dataset.total) firm.textContent = button.dataset.total;
+        if (status) {
+          var label = button.dataset.tierLabel || button.dataset.tier;
+          var named = button.dataset.color ? " (" + button.dataset.color + ")" : "";
+          var rate = button.dataset.rate ? " at $" + button.dataset.rate + " per sq ft" : "";
+          status.textContent = "Using the " + label + " option" + named + rate + ".";
+        }
+        if (price) price.focus();
+      });
+    });
   }
 
   function setupQuotes() {
@@ -347,5 +381,6 @@
 
   setupPieces();
   setupBookPrice();
+  setupTierChoice();
   setupQuotes();
 })();

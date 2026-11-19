@@ -17,7 +17,11 @@ from stone_estimator.db.session import (
 )
 from stone_estimator.main import create_app
 from stone_estimator.stone.catalog import save_supplier_catalog
-from stone_estimator.stone.catalog_store import import_supplier_catalogs, load_estimate_catalogs
+from stone_estimator.stone.catalog_store import (
+    import_supplier_catalogs,
+    invalidate_catalog_cache,
+    load_estimate_catalogs,
+)
 from stone_estimator.stone.import_db_catalogs import main
 from stone_estimator.stone.suppliers import parse_source
 from tests.conftest import DATA_DIR
@@ -125,7 +129,7 @@ def test_cli_prints_counts_not_prices(
     code = main(["--tenant", "example", "--data-dir", str(private)])
     captured = capsys.readouterr()
     assert code == 0
-    assert "imported 1 catalogs for example (1 items, 0 skipped)" in captured.out
+    assert "imported 1 catalogs for example (1 items, 0 skipped, 0 removed)" in captured.out
     assert str(_FAKE_CENTS) not in captured.out
     assert "Database Only Stone" not in captured.out
     assert "sqlite" not in captured.out.lower()
@@ -189,5 +193,141 @@ def test_estimate_uses_database_catalogs_and_hides_costs(
     assert str(_FAKE_CENTS) not in page
     assert "cost_plus" not in page
     assert "slab_markup" not in page
+    assert 'type="button"' in page
+    assert 'class="option option-good"' in page
     dispose_engine()
     get_settings.cache_clear()
+
+
+def test_import_deletes_catalogs_removed_from_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _database(tmp_path, monkeypatch)
+    private = tmp_path / "private"
+    first = _fake_catalog()
+    second = _fake_catalog()
+    second["items"][0]["color_name"] = "Second Stone"
+    _write_catalog(private, "example", "first-list", first)
+    _write_catalog(private, "example", "second-list", second)
+    engine = make_engine(get_settings().database_url)
+    factory = make_session_factory(engine)
+    try:
+        with open_tenant_session(factory, "example") as session:
+            imported = import_supplier_catalogs(private, "example", session)
+        assert imported.catalog_count == 2
+        (private / "tenants" / "example" / "suppliers" / "second-list.yaml").unlink()
+        with open_tenant_session(factory, "example") as session:
+            again = import_supplier_catalogs(private, "example", session)
+        assert again.catalog_count == 1
+        assert again.removed == 1
+    finally:
+        engine.dispose()
+    loaded = load_estimate_catalogs(tmp_path / "empty", "example")
+    names = [item.color_name for catalog in loaded for item in catalog.items]
+    assert names == ["Database Only Stone"]
+    dispose_engine()
+    get_settings.cache_clear()
+    invalidate_catalog_cache()
+
+
+def test_catalog_database_reads_are_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _database(tmp_path, monkeypatch)
+    private = tmp_path / "private"
+    _write_catalog(private, "example", "synthetic-quartz", _fake_catalog())
+    engine = make_engine(get_settings().database_url)
+    factory = make_session_factory(engine)
+    try:
+        with open_tenant_session(factory, "example") as session:
+            import_supplier_catalogs(private, "example", session)
+    finally:
+        engine.dispose()
+    calls = {"n": 0}
+    from stone_estimator.stone import catalog_store
+
+    real = catalog_store._catalogs_from_database
+
+    def counted(tenant_id: str):
+        calls["n"] += 1
+        return real(tenant_id)
+
+    monkeypatch.setattr(catalog_store, "_catalogs_from_database", counted)
+    first = load_estimate_catalogs(tmp_path / "empty", "example")
+    second = load_estimate_catalogs(tmp_path / "empty", "example")
+    assert calls["n"] == 1
+    assert first and second
+    assert first[0].items[0].color_name == "Database Only Stone"
+    invalidate_catalog_cache("example")
+    load_estimate_catalogs(tmp_path / "empty", "example")
+    assert calls["n"] == 2
+    dispose_engine()
+    get_settings.cache_clear()
+    invalidate_catalog_cache()
+
+
+def test_forbidden_shop_name_never_reaches_the_estimate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from stone_estimator.stone.suppliers.citiquartz import parse_text
+
+    forbidden = "C" + "&" + "E"
+    parsed = parse_text(
+        f"{forbidden} Granite\nITEM NAME SQ.FT PRICE\nCT 1 Example White 10 500\n",
+        f"{forbidden}-granite.pdf",
+    )
+    blob = parsed.model_dump_json()
+    assert forbidden not in blob
+    assert parsed.supplier == "CitiQuartz"
+    assert parsed.source_file == "CitiQuartz-granite.pdf"
+
+    _database(tmp_path, monkeypatch)
+    data = tmp_path / "data"
+    shutil.copytree(DATA_DIR / "tenants" / "example", data / "tenants" / "example")
+    shutil.copytree(DATA_DIR / "tax", data / "tax")
+    leaked = _fake_catalog()
+    forbidden = "C" + "&" + "E"
+    leaked["supplier"] = f"{forbidden} Granite"
+    leaked["list_name"] = f"{forbidden} Granite November"
+    leaked["source_file"] = f"{forbidden}-granite.pdf"
+    leaked["items"][0]["category"] = "quartz"
+    leaked["items"][0]["color_name"] = f"{forbidden} White"
+    _write_catalog(data, "example", "leaked", leaked)
+    monkeypatch.setenv("STONE_ESTIMATOR_DATA_DIR", str(data))
+    get_settings.cache_clear()
+    invalidate_catalog_cache()
+    client = TestClient(create_app())
+    body = {
+        "tenant_id": "example",
+        "piece_length_in": "96",
+        "piece_depth_in": "60",
+        "backsplash_height_in": "0",
+        "material_category": "quartz",
+        "material_name": "Example",
+        "thickness": "3cm",
+        "customer_type": "homeowner",
+        "customer_relationship": "repeat",
+    }
+    page = client.post("/estimate", data=body)
+    checked = client.post(
+        "/v1/estimate/check",
+        json={
+            "tenant_id": "example",
+            "customer": {"name": "Alex Rivera"},
+            "project_name": "Kitchen",
+            "project_address": "100 Main St",
+            "material_category": "quartz",
+            "material_name": "Example",
+            "thickness": "3cm",
+            "pieces": [{"area": "Kitchen", "label": "Run", "length_in": 96, "depth_in": 60}],
+            "customer_type": "homeowner",
+            "customer_relationship": "repeat",
+        },
+    )
+    assert page.status_code == 200
+    assert checked.status_code == 200
+    for text in (page.text, checked.text):
+        assert forbidden not in text
+        assert forbidden.replace("&", "&amp;") not in text
+    assert "CitiQuartz" in page.text
+    dispose_engine()
+    get_settings.cache_clear()
+    invalidate_catalog_cache()

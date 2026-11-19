@@ -72,7 +72,7 @@ Stone countertops only: **quartz, granite, quartzite, marble, and Chevron.** Che
 
 intake -> pricing -> review -> branded PDF
 
-1. **Intake:** customer, project, material and thickness, pieces (inches, rounded up to whole sq ft per piece), specs (edges, cutouts, backsplash, removal), slab count. Free text can be parsed into a draft that the user confirms.
+1. **Intake:** customer, project, material and thickness, pieces in inches (exact areas summed, then the total rounded half up to a whole sq ft), specs (edges, cutouts, backsplash, removal), slab count. Free text can be parsed into a draft that the user confirms.
 2. **Pricing:** deterministic code on confirmed inputs and the tenant's price book. Integer cents.
 3. **Review:** rule-based flags (price outside the material's band, missing items, implausible slab count). A person approves every quote.
 4. **Render:** one-page quote PDF with the tenant's `BrandProfile`, quote number and a frozen pricing snapshot.

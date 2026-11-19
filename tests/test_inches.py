@@ -3,20 +3,22 @@
 from decimal import Decimal
 
 from stone_estimator.config import Settings
-from stone_estimator.pipeline.pricing import job_sq_ft, piece_sq_ft
+from stone_estimator.pipeline.pricing import job_sq_ft, piece_sq_ft, round_sq_ft
 from stone_estimator.web.forms import inches_to_sq_ft, prepare_form
 from tests.conftest import DATA_DIR
 
 
-def test_inches_to_sq_ft_and_round_up() -> None:
+def test_inches_to_sq_ft_and_round_half_up() -> None:
     assert inches_to_sq_ft(Decimal("96"), Decimal("25.5")) == Decimal("17")
     assert inches_to_sq_ft(Decimal("120"), Decimal("25.5")) == Decimal("21.25")
     assert inches_to_sq_ft(Decimal("120"), Decimal("4")) == Decimal("120") * Decimal("4") / Decimal(
         144
     )
     assert piece_sq_ft(96, 25.5) == 17
-    assert piece_sq_ft(120, 25.5) == 22
-    assert piece_sq_ft(120, 4) == 4
+    assert piece_sq_ft(120, 25.5) == 21  # 21.25 rounds half up to 21
+    assert piece_sq_ft(120, 4) == 3  # 3.333... rounds to 3
+    assert round_sq_ft(Decimal("10.49")) == 10
+    assert round_sq_ft(Decimal("10.50")) == 11
 
 
 def _job(**extra: object) -> dict[str, object]:
@@ -47,11 +49,11 @@ def test_form_converts_pieces_and_backsplash() -> None:
         ("Island", 48.0, 36.0),
         ("Backsplash", 168.0, 4.0),
     ]
-    # 120*25.5/144 = 21.25 -> 22; 48*36/144 = 12; splash 168*4/144 = 4.666... -> 5.
-    assert job_sq_ft(state.request) == Decimal(39)
+    # 21.25 + 12 + 4.666... = 37.916..., rounded half up once to 38.
+    assert job_sq_ft(state.request) == Decimal(38)
+    assert state.size_note.startswith("38 sq ft.")
     assert "21.25" in state.size_note
-    assert "billed as 22" in state.size_note
-    assert "billed as 5" in state.size_note
+    assert "4.67" in state.size_note
     assert state.request.rate_cents_per_sq_ft == 5500
 
 

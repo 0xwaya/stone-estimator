@@ -21,12 +21,13 @@
       </section>
       {% endif %}
       {% if result.empty_options %}
-      <p class="empty-options">No supplier ballpark is on file for this price book. The installed price below is the book rate, so you can still see a firm total.</p>
+      <p class="empty-options">No supplier lists are on file, so good, better, and best are not available. The total uses the book price.</p>
       {% else %}
-      <p class="card-note">Cash or Zelle is the base total. A card payment adds the fee shown on each option.</p>
+      <p class="card-note">Choose a budget. Cash or Zelle is the base total. A card payment adds the fee shown on each option.</p>
+      <p id="tier-choice" class="hint" role="status"></p>
       <div class="options">
         {% for option in result.options %}
-        <article class="option option-{{ option.tier }}">
+        <button type="button" class="option option-{{ option.tier }}" data-tier="{{ option.tier }}" data-tier-label="{{ option.tier_label }}" data-rate="{{ option.installed_rate }}" data-color="{{ option.example_color or '' }}" data-total="{{ option.total }}" aria-pressed="false">
           <p class="tier">{{ option.tier_label }}</p>
           <p class="price">{{ option.total }}</p>
           {% if option.example_color %}<p class="color">{{ option.example_color }}</p>{% endif %}
@@ -47,7 +48,7 @@
           {% if option.also_available %}
           <p class="meta">Also available: {{ option.also_available | join(", ") }}</p>
           {% endif %}
-        </article>
+        </button>
         {% endfor %}
       </div>
       {% endif %}
@@ -136,7 +137,7 @@
 
       <fieldset>
         <legend>Pieces, in inches</legend>
-        <p class="hint">Length × depth for each piece. A standard counter is 25.5 inches deep. Each piece is rounded up to a whole square foot.</p>
+        <p class="hint">Length × depth for each piece. A standard counter is 25.5 inches deep. The areas are added, then the total is rounded to the nearest square foot (.5 and above rounds up).</p>
         <div id="piece-list">
           {% for piece in pieces %}
           <div class="piece" data-piece>

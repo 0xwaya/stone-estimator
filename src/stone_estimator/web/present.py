@@ -135,12 +135,14 @@ def present_check(response: CheckResponse) -> dict:
                 for alt in option.also_available_from
                 if alt.printed_name
             ]
+            rate = option.installed_rate_cents
             options.append(
                 {
                     "tier": tier,
                     "tier_label": _TIER_LABELS[tier],
                     "supplier": option.supplier,
                     "example_color": option.example_color,
+                    "installed_rate": f"{rate / 100:.2f}" if rate is not None else "",
                     "list_name": option.list_name,
                     "page_number": option.page_number,
                     "effective_date": option.effective_date.isoformat(),

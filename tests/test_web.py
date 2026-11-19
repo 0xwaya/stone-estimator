@@ -128,6 +128,8 @@ def test_check_flow_renders_customer_prices(client: TestClient) -> None:
     assert "Kitchen sink cutout" in page
     assert "Alex Rivera" in page
     assert "slab_unit_cost" not in page
+    assert "good, better, and best are not available" in page
+    assert 'class="option ' not in page
     _assert_no_leaks(page)
 
 
@@ -143,7 +145,7 @@ def test_inches_round_up_and_needs_review(client: TestClient) -> None:
     assert response.status_code == 200
     page = response.text
     assert "21.25" in page
-    assert "billed as 22" in page
+    assert page.count("21 sq ft") >= 1
     assert "needs review" in page.lower()
     _assert_no_leaks(page)
 
@@ -203,6 +205,9 @@ def test_catalog_budget_options_hide_supplier_costs(tmp_path: Path) -> None:
     assert response.status_code == 200
     page = response.text
     assert "Good" in page and "Better" in page and "Best" in page
+    assert 'class="option option-good"' in page
+    assert 'type="button"' in page
+    assert "data-rate=" in page
     assert "Mont Surfaces" in page
     assert "subject to change" in page.lower()
     assert "Deposit split" in page

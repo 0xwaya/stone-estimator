@@ -50,9 +50,9 @@ def main(argv: list[str] | None = None) -> int:
         dispose_engine()
     print(
         f"imported {result.catalog_count} catalogs for {args.tenant} "
-        f"({result.item_count} items, {result.skipped} skipped)"
+        f"({result.item_count} items, {result.skipped} skipped, {result.removed} removed)"
     )
-    if result.catalog_count == 0:
+    if result.catalog_count == 0 and result.removed == 0:
         print("no supplier catalogs were imported")
         return 1
     return 0

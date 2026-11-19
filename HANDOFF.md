@@ -157,7 +157,7 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 
 - Inputs: confirmed `QuoteRequest` + tenant `PriceBook` + `TaxTable`. `price_quote(request, book, tax_table)`; pure, no I/O.
 - Price list: the list in effect on `quote_date` (dated lists let past quotes reproduce with the add-on prices of their day).
-- Sq ft: each `Piece` = ceil(length_in * depth_in / 144) whole sq ft; `sq_ft_override` replaces the sum when set.
+- Sq ft: sum each piece's exact `length_in * depth_in / 144` (including a backsplash piece), then round the total once, half up (`.5` and above rounds up; not banker's rounding). `sq_ft_override` replaces that total when set. Deposit thresholds use the rounded total.
 - Rate mode: `rate_cents_per_sq_ft` chosen by the estimator; outside the material band -> `rate_outside_band`; no band on file -> `price_band_missing`.
 - Cost-plus mode: slab cost (with supplier tax) + markup + per-sq-ft labor + minimum-profit floor, all from `cost_plus` in the price book. The build-up goes to `Quote.internal_breakdown` (never rendered); the customer sees one countertop line.
 - Material with no price-book entry (e.g. Chevron today) or unknown add-on -> `PricingConfigError`.

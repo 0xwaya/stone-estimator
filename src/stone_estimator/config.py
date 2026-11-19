@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     # directory in production. A relative path is resolved from the working directory, then
     # from the source tree, so the price books ship with the app even when the process
     # starts in another directory.
-    data_dir: Path = Path("data")
+    data_dir: Path = Field(default=Path("data"), validate_default=True)
     # Price book selected when the estimate form is opened with no id. Not a shop name.
     # The documented env name is STONE_ESTIMATOR_DEFAULT_TENANT. The field name would
     # otherwise become STONE_ESTIMATOR_DEFAULT_TENANT_ID, which the runbook does not set.
@@ -110,8 +110,4 @@ def resolve_data_dir(value: Path) -> Path:
 
 @lru_cache
 def get_settings() -> Settings:
-    settings = Settings()
-    resolved = resolve_data_dir(settings.data_dir)
-    if resolved == settings.data_dir:
-        return settings
-    return settings.model_copy(update={"data_dir": resolved})
+    return Settings()
