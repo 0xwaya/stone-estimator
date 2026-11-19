@@ -272,6 +272,11 @@ class BrandProfile(BaseModel):
     accent_color: str = Field(default="#6B7280", pattern=r"^#[0-9A-Fa-f]{6}$")
     heading_font: str | None = None
     body_font: str | None = None
+    # Exact files inside brand/, preferred over name matching. Name matching
+    # skips *VariableFont* files, which render a light default instance.
+    heading_font_file: str | None = None
+    body_font_file: str | None = None
+    body_bold_font_file: str | None = None
     contact_email: str | None = None
     contact_phone: str | None = None
     website: HttpUrl | None = None

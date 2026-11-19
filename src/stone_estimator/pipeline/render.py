@@ -29,47 +29,90 @@ class RenderError(RuntimeError):
     """The quote can't be rendered (for example, it isn't approved)."""
 
 
-def _font_key(name: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9]", "", name)[:40] or "brand"
-    return f"brand-{cleaned}"
-
-
 def _normalize_font_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.casefold())
 
 
+def _font_folders(brand_dir: Path | None) -> list[Path]:
+    if brand_dir is None:
+        return []
+    return [folder for folder in (brand_dir / "brand", brand_dir) if folder.is_dir()]
+
+
+def _explicit_font_file(brand_dir: Path | None, relative: str | None) -> Path | None:
+    """Resolve a file named in the profile, relative to the brand folder."""
+    if brand_dir is None or not relative:
+        return None
+    raw = Path(relative)
+    if raw.is_absolute():
+        return raw if raw.is_file() else None
+    for folder in _font_folders(brand_dir):
+        candidate = folder / raw
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _font_file(brand_dir: Path | None, font_name: str | None) -> Path | None:
-    """Find a TTF/OTF next to the branding file whose name matches the profile."""
+    """Match a static TTF/OTF by face name. Variable-font files are skipped."""
     if brand_dir is None or not font_name:
         return None
     needle = _normalize_font_name(font_name)
     if not needle:
         return None
-    folders = [brand_dir / "brand", brand_dir]
-    for folder in folders:
-        if not folder.is_dir():
-            continue
+    for folder in _font_folders(brand_dir):
         matches = [*folder.glob("*.ttf"), *folder.glob("*.otf"), *folder.glob("*.TTF")]
         for path in sorted(matches):
-            stem = _normalize_font_name(path.stem)
-            if needle in stem:
+            if "variablefont" in _normalize_font_name(path.name):
+                continue
+            if needle in _normalize_font_name(path.stem):
                 return path
     return None
 
 
-def _usable_font(font_name: str | None, brand_dir: Path | None, fallback: str) -> str:
-    """Register the tenant font, or return a built-in face when it cannot be used."""
-    path = _font_file(brand_dir, font_name)
-    if path is None or font_name is None:
-        return fallback
-    key = _font_key(font_name)
+def _register_font_file(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    key = "brand-" + (_normalize_font_name(path.name)[:48] or "face")
     try:
         if key not in pdfmetrics.getRegisteredFontNames():
             pdfmetrics.registerFont(TTFont(key, str(path)))
         pdfmetrics.getFont(key)
         return key
     except Exception:
-        return fallback
+        return None
+
+
+def _brand_faces(brand: BrandProfile, brand_dir: Path | None) -> tuple[str, str, str]:
+    """Heading, body, and bold face names. Bold is never an oblique face.
+
+    Exact ``*_font_file`` paths win. Name matching is the fallback and ignores
+    ``*VariableFont*`` files. ``<b>`` in paragraphs maps to the bold file.
+    """
+    heading_path = _explicit_font_file(brand_dir, brand.heading_font_file) or _font_file(
+        brand_dir, brand.heading_font
+    )
+    body_path = _explicit_font_file(brand_dir, brand.body_font_file) or _font_file(
+        brand_dir, brand.body_font
+    )
+    bold_path = _explicit_font_file(brand_dir, brand.body_bold_font_file) or heading_path
+    heading = _register_font_file(heading_path) or "Helvetica"
+    body = _register_font_file(body_path) or "Helvetica"
+    bold = _register_font_file(bold_path) or "Helvetica-Bold"
+    if body == "Helvetica":
+        bold = "Helvetica-Bold"
+    else:
+        pdfmetrics.registerFontFamily(body, normal=body, bold=bold, italic=body, boldItalic=bold)
+    return heading, body, bold
+
+
+def display_website(website: str | None) -> str | None:
+    """Show a site without its scheme or a trailing slash."""
+    if not website:
+        return None
+    text = re.sub(r"^[a-z][a-z0-9+.-]*://", "", str(website).strip(), flags=re.I)
+    text = text.rstrip("/")
+    return text or None
 
 
 def _resolve_logo(logo_path: str | None, brand_dir: Path | None) -> Path | None:
@@ -129,15 +172,13 @@ def render_quote_pdf(
 
     primary = colors.HexColor(brand.primary_color)
     accent = colors.HexColor(brand.accent_color)
-    heading_face = _usable_font(brand.heading_font, brand_dir, "Helvetica")
-    body_face = _usable_font(brand.body_font, brand_dir, "Helvetica")
-    bold_face = "Helvetica-Bold" if body_face == "Helvetica" else body_face
+    heading_face, body_face, bold_face = _brand_faces(brand, brand_dir)
     styles = getSampleStyleSheet()
     body = ParagraphStyle(
         "body", parent=styles["BodyText"], fontName=body_face, fontSize=9, leading=12
     )
     small = ParagraphStyle(
-        "small", parent=body, fontName=body_face, fontSize=8, leading=10, textColor=accent
+        "small", parent=body, fontName=body_face, fontSize=8, leading=10, textColor=primary
     )
     heading = ParagraphStyle(
         "heading",
@@ -149,7 +190,13 @@ def render_quote_pdf(
     )
     tagline = ParagraphStyle("tagline", parent=body, fontName=heading_face, textColor=accent)
     section = ParagraphStyle(
-        "section", parent=styles["Heading3"], fontSize=10, textColor=primary, spaceBefore=8
+        "section",
+        parent=styles["Heading3"],
+        fontName=bold_face,
+        fontSize=10,
+        leading=13,
+        textColor=primary,
+        spaceBefore=8,
     )
     right = ParagraphStyle("right", parent=body, alignment=TA_RIGHT)
 
@@ -171,10 +218,16 @@ def render_quote_pdf(
     header_left = [Paragraph(_xml(brand.company_name), heading)]
     if brand.tagline:
         header_left.append(Paragraph(_xml(brand.tagline), tagline))
-    contact = " · ".join(_xml(x) for x in (brand.contact_phone, brand.contact_email) if x)
-    if brand.website:
-        contact = " · ".join(x for x in (contact, _xml(str(brand.website))) if x)
-    header_right = [Paragraph(contact, ParagraphStyle("hc", parent=tagline, alignment=TA_RIGHT))]
+    contact_bits = [
+        brand.contact_phone,
+        brand.contact_email,
+        display_website(str(brand.website) if brand.website else None),
+    ]
+    contact_html = "<br/>".join(_xml(bit) for bit in contact_bits if bit)
+    contact_style = ParagraphStyle(
+        "hc", parent=tagline, fontName=body_face, fontSize=8, leading=11, alignment=TA_RIGHT
+    )
+    header_right = [Paragraph(contact_html, contact_style)] if contact_html else ""
     logo_cell = ""
     logo = _resolve_logo(brand.logo_path, brand_dir)
     if logo is not None:
@@ -262,6 +315,7 @@ def render_quote_pdf(
     lt.setStyle(
         TableStyle(
             [
+                ("FONTNAME", (0, 0), (-1, -1), body_face),
                 ("FONTNAME", (0, 0), (-1, 0), bold_face),
                 ("FONTSIZE", (0, 0), (-1, -1), 9),
                 ("TEXTCOLOR", (0, 0), (-1, 0), primary),
@@ -287,7 +341,13 @@ def render_quote_pdf(
         )
     ptab = Table(pay_rows, colWidths=[width * 0.8, width * 0.2])
     ptab.setStyle(
-        TableStyle([("ALIGN", (1, 0), (1, -1), "RIGHT"), ("FONTSIZE", (0, 0), (-1, -1), 9)])
+        TableStyle(
+            [
+                ("FONTNAME", (0, 0), (-1, -1), body_face),
+                ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ]
+        )
     )
     story.append(ptab)
 
@@ -295,14 +355,17 @@ def render_quote_pdf(
         story.append(Spacer(1, 6))
         story.append(Paragraph(f"Valid through {quote.valid_through:%b %d, %Y}.", body))
 
-    footer_face = body_face if body_face != "Helvetica" else "Helvetica"
+    footer_face = body_face
     footer_line = brand.closing_text or ""
-    address_bits = (brand.legal_name or brand.company_name, brand.address)
-    address_line = " · ".join(bit for bit in address_bits if bit)
+    if brand.closing_text:
+        address_line = brand.address or ""
+    else:
+        address_bits = (brand.legal_name or brand.company_name, brand.address)
+        address_line = " · ".join(bit for bit in address_bits if bit)
 
     def _footer(canvas, _doc) -> None:
         canvas.saveState()
-        canvas.setFillColor(accent)
+        canvas.setFillColor(primary)
         canvas.setFont(footer_face, 8)
         if footer_line:
             canvas.drawString(doc.leftMargin, 0.48 * inch, footer_line)

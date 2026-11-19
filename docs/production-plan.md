@@ -134,7 +134,7 @@ Ohio rules as researched on Nov 17, 2026. Quotes are not held for a tax reviewer
 
 A product branding kit (logo, colors, typography, chevron mark placement) is planned but **not located yet**. Its slots are in `data/branding/kit-placeholder.yaml`, all empty. The kit stays fully separate from any tenant's brand.
 
-A tenant's own quote branding lives outside the repo at `STONE_ESTIMATOR_DATA_DIR/tenants/<id>/branding.yaml`, with a `brand/` folder for the logo PNG and TTF files. `heading_font` and `body_font` name the faces. The PDF renderer registers a matching font file next to the branding config, draws the logo, paints a header band in `primary_color` with the name and tagline in `accent_color`, and puts `closing_text` in the footer. A missing or unloadable font falls back to Helvetica. No shop name, color, or font is hardcoded. The example tenant's fake branding is the only branding in the repo.
+A tenant's own quote branding lives outside the repo at `STONE_ESTIMATOR_DATA_DIR/tenants/<id>/branding.yaml`, with a `brand/` folder for the logo PNG and TTF files. `heading_font_file`, `body_font_file`, and `body_bold_font_file` name exact files in that folder. If those are empty, `heading_font` and `body_font` are matched and `*VariableFont*` files are skipped. The PDF renderer registers the chosen files, draws the logo, paints a header band in `primary_color` with the name and tagline in `accent_color`, and puts `closing_text` in the footer. A missing or unloadable font falls back to Helvetica. No shop name, color, or font is hardcoded. The example tenant's fake branding is the only branding in the repo.
 
 ## 2. Stack and architecture
 

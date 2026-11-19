@@ -7,7 +7,14 @@ from pypdf import PdfReader
 from stone_estimator.pipeline.models import BrandProfile
 from stone_estimator.pipeline.pricebook import PriceBook
 from stone_estimator.pipeline.pricing import price_quote
-from stone_estimator.pipeline.render import RenderError, load_brand_profile, render_quote_pdf
+from stone_estimator.pipeline.render import (
+    RenderError,
+    _explicit_font_file,
+    _font_file,
+    display_website,
+    load_brand_profile,
+    render_quote_pdf,
+)
 from stone_estimator.pipeline.tax import TaxTable
 from tests.conftest import make_request
 
@@ -121,6 +128,8 @@ def test_example_brand_falls_back_without_fonts_and_draws_a_logo(
     missing = render_quote_pdf(approved_quote, brand, brand_dir=tenant)
     assert missing.startswith(b"%PDF")
     assert b"Helvetica" in missing
+    assert b"Helvetica-BoldOblique" not in missing
+    assert b"Helvetica-Oblique" not in missing
     assert "Example Countertops Co" in _text(missing)
 
     logo = tenant / "brand" / "mark.png"
@@ -129,8 +138,30 @@ def test_example_brand_falls_back_without_fonts_and_draws_a_logo(
     pdf = render_quote_pdf(approved_quote, branded, brand_dir=tenant)
     images = list(PdfReader(BytesIO(pdf)).pages[0].images)
     assert images
-    assert "Example Countertops Co" in _text(pdf)
-    assert "Thank you for the opportunity." in _text(pdf)
+    text = _text(pdf)
+    assert "Example Countertops Co" in text
+    assert "Thank you for the opportunity." in text
+    assert "example.com" in text
+    assert "https://" not in text
+    assert "Example Countertops LLC" not in text
+    assert "100 Example Ave" in text
+    assert b"Helvetica-BoldOblique" not in pdf
+
+
+def test_name_match_skips_variable_fonts_and_prefers_exact_files(tmp_path: Path) -> None:
+    brand = tmp_path / "brand"
+    brand.mkdir()
+    (brand / "Manrope-VariableFont_wght.ttf").write_bytes(b"variable")
+    regular = brand / "Manrope-Regular.ttf"
+    regular.write_bytes(b"regular")
+    assert _font_file(tmp_path, "Manrope") == regular
+    bold = brand / "Manrope-Bold.ttf"
+    bold.write_bytes(b"bold")
+    assert _explicit_font_file(tmp_path, "Manrope-Bold.ttf") == bold
+    chosen = _explicit_font_file(tmp_path, "Manrope-Bold.ttf") or _font_file(tmp_path, "Manrope")
+    assert chosen == bold
+    assert display_website("https://example.com/") == "example.com"
+    assert display_website("http://example.com/path/") == "example.com/path"
 
 
 def test_missing_branding_config_errors(data_dir: Path) -> None:
