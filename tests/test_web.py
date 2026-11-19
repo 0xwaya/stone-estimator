@@ -66,6 +66,20 @@ def _form(**overrides: object) -> dict[str, str]:
     return body
 
 
+def test_documented_default_tenant_opens_that_book(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STONE_ESTIMATOR_DEFAULT_TENANT", "t001")
+    monkeypatch.setenv("STONE_ESTIMATOR_DATA_DIR", str(DATA_DIR))
+    get_settings.cache_clear()
+    try:
+        page = TestClient(create_app()).get("/estimate").text
+    finally:
+        get_settings.cache_clear()
+    assert 'value="t001" selected' in page
+    assert "Book price for Quartz: $60.00–$78.00 per sq ft" in page
+    assert 'value="60.00"' in page
+    _assert_no_leaks(page)
+
+
 def test_home_renders(client: TestClient) -> None:
     response = client.get("/")
     assert response.status_code == 200
@@ -214,6 +228,8 @@ def test_static_assets_and_script_hide_costs(client: TestClient) -> None:
     text = script.text
     assert "sessionStorage" in text
     assert "X-API-Key" in text
+    missing_band = text.split("No book price is on file", 1)[1]
+    assert 'priceInput.value = ""' in missing_band.split("return;", 1)[0]
     assert "console.log" not in text
     _assert_no_leaks(text)
     _assert_no_leaks(css.text)

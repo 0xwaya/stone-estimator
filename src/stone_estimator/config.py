@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from stone_estimator.sql_ident import require_ident
@@ -31,7 +31,12 @@ class Settings(BaseSettings):
     # starts in another directory.
     data_dir: Path = Path("data")
     # Price book selected when the estimate form is opened with no id. Not a shop name.
-    default_tenant_id: str = "example"
+    # The documented env name is STONE_ESTIMATOR_DEFAULT_TENANT. The field name would
+    # otherwise become STONE_ESTIMATOR_DEFAULT_TENANT_ID, which the runbook does not set.
+    default_tenant_id: str = Field(
+        default="example",
+        validation_alias=AliasChoices("STONE_ESTIMATOR_DEFAULT_TENANT", "default_tenant_id"),
+    )
     # SQLite for local/dev. On Postgres this is the non-owner app role, never a superuser.
     database_url: str = "sqlite:///./stone_estimator.db"
     # Owner URL for Alembic when the app URL cannot create roles or policies. Empty uses

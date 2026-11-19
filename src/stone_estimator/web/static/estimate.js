@@ -150,6 +150,10 @@
         output.textContent = band
           ? "No book price is on file for " + band.label + "."
           : "No book price is on file for this material.";
+        if (priceInput && priceInput.getAttribute("data-book-filled") === "1") {
+          priceInput.value = "";
+          priceInput.removeAttribute("data-book-value");
+        }
         return;
       }
       var thick = band.thickness ? " (" + band.thickness + ")" : "";
