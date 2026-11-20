@@ -467,6 +467,9 @@ def test_force_rls_applies_to_non_superuser_owner(pg: Postgres, seed: Seed) -> N
             text(f"CREATE ROLE {owner} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE")
         )
         conn.execute(text(f"GRANT {owner} TO CURRENT_USER"))
+        # Postgres 15+ (and managed hosts like Neon, where the admin is not a
+        # superuser) need CREATE on the schema to hand a table to a new owner.
+        conn.execute(text(f"GRANT CREATE ON SCHEMA public TO {owner}"))
         for table in tables:
             previous[table] = conn.execute(
                 text("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = :table"),
@@ -493,6 +496,7 @@ def test_force_rls_applies_to_non_superuser_owner(pg: Postgres, seed: Seed) -> N
             for table, owner_name in previous.items():
                 restored = require_ident(owner_name)
                 conn.execute(text(f"ALTER TABLE {table} OWNER TO {restored}"))
+            conn.execute(text(f"REVOKE CREATE ON SCHEMA public FROM {owner}"))
             conn.execute(text(f"REVOKE {owner} FROM CURRENT_USER"))
             conn.execute(text(f"DROP ROLE IF EXISTS {owner}"))
 
