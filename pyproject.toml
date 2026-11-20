@@ -20,6 +20,9 @@ dependencies = [
     "alembic==1.20.1",
     "jinja2==3.1.6",
     "python-multipart==0.0.34",
+    # Postgres driver for STONE_ESTIMATOR_DATABASE_URL (postgresql+psycopg://).
+    # Vercel installs only these base dependencies, not optional extras.
+    "psycopg[binary]==3.3.9",
 ]
 
 [project.optional-dependencies]
