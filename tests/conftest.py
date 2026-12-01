@@ -49,3 +49,10 @@ def make_request(**overrides: Any) -> QuoteRequest:
     }
     base.update(overrides)
     return QuoteRequest.model_validate(base)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limiter() -> None:
+    from stone_estimator.ratelimit import reset_limiter
+
+    reset_limiter()

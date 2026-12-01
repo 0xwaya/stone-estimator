@@ -1,7 +1,10 @@
 """POST /v1/estimate/check: validate and price an estimate request without saving it.
 
-This route does not require an API key and does not save a quote. The tenant
-comes from the request body and must have a price book on disk. Supplier
+This route does not save a quote. Without ``X-API-Key`` it is the public
+customer estimate: rate pricing only, totals only, rate limited per client address.
+With a key for the same tenant it also allows cost-plus pricing and returns the
+internal build-up. The tenant comes from the request body and must have a price book
+on disk. Supplier
 catalogs are read from Postgres when that tenant has imported rows, and from
 the data directory otherwise. Saving the result is ``POST /v1/quotes``, which
 requires ``X-API-Key``.
@@ -10,14 +13,16 @@ requires ``X-API-Key``.
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from stone_estimator.config import Settings, get_settings
+from stone_estimator.db.deps import TenantContext, optional_api_key
 from stone_estimator.pipeline.models import (
     EstimateStage,
     LineItem,
     PaymentInstallment,
+    PricingMode,
     Quote,
     QuoteRequest,
     ReviewFlag,
@@ -29,6 +34,7 @@ from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, lo
 from stone_estimator.pipeline.pricing import job_sq_ft, price_quote
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import TaxConfigError, TaxTable, load_tax_table
+from stone_estimator.ratelimit import enforce_public_rate_limit
 from stone_estimator.stone.catalog import SupplierCatalog, scrub_supplier_text
 from stone_estimator.stone.merge import BALLPARK_DISCLAIMER, SourceListDate
 from stone_estimator.stone.needs_size import (
@@ -231,10 +237,64 @@ def _from_quote(
     )
 
 
+PUBLIC_COST_PLUS_DETAIL = (
+    "cost-plus pricing and supplier cost inputs need an API key for this tenant"
+)
+
+
+def public_input_violation(request: QuoteRequest) -> str | None:
+    """Why an anonymous caller may not send this request, or None.
+
+    Anonymous callers price at a sell rate only. Cost-plus runs the tenant's private
+    markup and labor rates against a supplier cost the caller provides, and that is a
+    shop tool, not a customer one.
+    """
+    if (
+        request.pricing_mode is not PricingMode.RATE
+        or request.slab_unit_cost_cents is not None
+        or request.supplier_tax_bps != 0
+    ):
+        return PUBLIC_COST_PLUS_DETAIL
+    return None
+
+
+def optional_keyed_context(
+    ctx: Annotated[TenantContext | None, Depends(optional_api_key)],
+) -> TenantContext | None:
+    return ctx
+
+
 @router.post("/check", response_model=CheckResponse)
 def check_estimate(
-    request: QuoteRequest, settings: Annotated[Settings, Depends(get_settings)]
+    request: QuoteRequest,
+    http_request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+    ctx: Annotated[TenantContext | None, Depends(optional_keyed_context)],
 ) -> CheckResponse:
+    """Price an estimate. Anonymous callers get customer-facing totals only.
+
+    With a valid ``X-API-Key`` for the same tenant the response also carries the
+    internal cost build-up and cost-plus pricing is allowed.
+    """
+    if ctx is None:
+        enforce_public_rate_limit(http_request, settings)
+        problem = public_input_violation(request)
+        if problem is not None:
+            raise HTTPException(status_code=403, detail=problem)
+    elif request.tenant_id != ctx.tenant_id:
+        raise HTTPException(status_code=403, detail="tenant_id does not match the API key")
+    return run_estimate_check(request, settings, keyed=ctx is not None)
+
+
+def run_estimate_check(request: QuoteRequest, settings: Settings, *, keyed: bool) -> CheckResponse:
+    """Price a request. The internal build-up is returned only when ``keyed``."""
+    response = _price_check(request, settings)
+    if keyed or not response.internal_breakdown:
+        return response
+    return response.model_copy(update={"internal_breakdown": []})
+
+
+def _price_check(request: QuoteRequest, settings: Settings) -> CheckResponse:
     stage = resolve_stage(request)
     try:
         book = load_pricebook(settings.data_dir, request.tenant_id)

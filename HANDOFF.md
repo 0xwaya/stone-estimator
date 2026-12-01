@@ -4,7 +4,7 @@
 
 **Two products, one shared engine** (Edward, Nov 18, 2026). The shared core is tenants, price books, deposit terms, tax treatment, PDF render, approval, and API keys. The stone estimator is the first product and should ship first (launch target Mon Dec 28, 2026). A general contractor estimator is phase 2 after that launch; it reuses the same engine and adds trade modules (tile, demo, framing, plumbing, electrical) and job phases. Keep stone-only logic in `src/stone_estimator/stone/` so the second product can be added without a rewrite. Material sourcing (good/better/best from merged supplier catalogs) is in the code. Drawings and layout input are deferred; final estimates use a measured takeoff and the price book.
 
-**Where the build stands (Nov 19, 2026).** FastAPI on `main` is what Vercel deploys. The shop UI is live at https://stone-estimator.vercel.app (`/` and `/estimate`). The form takes pieces in inches (length × depth, backsplash height) and fills the installed price from the tenant price book's sell band. Add-on prices from that book are shown. Supplier catalogs are not in the repo and not on Vercel. `python -m stone_estimator.stone.import_db_catalogs` loads private YAML into Postgres (`supplier_catalogs`, forced row-level security). The check route reads those rows when the tenant has any, and falls back to `STONE_ESTIMATOR_DATA_DIR` otherwise. Production has no hosted database, so SQLite does not persist and good/better/best stays empty until Edward runs the import. Paste-intake is still a stub. Stripe links are not built. The first tenant's larger-job cutoff is strictly over 70 sq ft.
+**Where the build stands (Nov 19, 2026).** FastAPI on `main` is what Vercel deploys. The shop UI is live at https://stone-estimator.vercel.app (`/` and `/estimate`). The form takes pieces in inches (length × depth, backsplash height) and fills the installed price from the tenant price book's sell band. Add-on prices from that book are shown. Supplier catalogs are not in the repo and not on Vercel. `python -m stone_estimator.stone.import_db_catalogs` loads private YAML into Postgres (`supplier_catalogs`, forced row-level security). The check route reads those rows when the tenant has any, and falls back to `STONE_ESTIMATOR_DATA_DIR` otherwise. Production Postgres is Neon, migrated to the latest revision with 9 `t001` supplier catalogs imported (checked read-only Dec 1, 2026), so what remains is confirming the Vercel env points at the app-role URL. Tenant branding and the price book are still files; see the Dec 1 update in STATUS.md. Paste-intake is still a stub. Stripe links are not built. The first tenant's larger-job cutoff is strictly over 70 sq ft.
 
 ## 0. Ground rules for every agent
 
@@ -63,7 +63,8 @@ uvicorn stone_estimator.main:app --reload
 ```text
 POST /v1/estimate/check -> price + review only (no save): line items, deposit schedule,
                            tax treatment, card option, warnings
-                           [implemented; no session, no API key]
+                           [implemented. No key: sell-rate totals only, no internal_breakdown,
+                           rate limited. A key for the same tenant adds cost-plus and the build-up]
 POST /v1/intake  ->  pipeline/intake.py   parse_intake()       -> draft QuoteRequest (user confirms)
 POST /v1/quotes  ->  X-API-Key; same body as /v1/estimate/check; prices and saves a draft
                      pipeline/materials.py resolve_material()  -> Corian rule
@@ -186,7 +187,7 @@ Model use: only `parse_intake` may call an AI model, and only for free text. Scr
 | Tear-out, edge upgrades, backsplash prices | Not on any list; add price-book entries when known. |
 | Branding kit | Not located. Slots in `data/branding/kit-placeholder.yaml`; keep it separate from tenant branding. |
 | Postgres RLS | Done. Forced row-level security on tenant-scoped tables for the non-owner app role, bound per transaction with `app.tenant_id`. See [Database](#database). |
-| Hosting | The app is on Vercel (https://stone-estimator.vercel.app, from `main`). Do not change Vercel project settings from an agent. Production still needs a hosted Postgres (Supabase or Neon). Use the session/direct port (5432), not a transaction pooler, so `SET LOCAL app.tenant_id` stays on the connection. `STONE_ESTIMATOR_DATABASE_URL` is the app role. `STONE_ESTIMATOR_MIGRATION_DATABASE_URL` is the owner URL used only for Alembic. SQLite on Vercel does not persist. A container image is still optional. |
+| Hosting | The app is on Vercel (https://stone-estimator.vercel.app, from `main`). Do not change Vercel project settings from an agent. Production Postgres is Neon (database `stone_estimator`, roles `stone_estimator_owner` and `stone_estimator_app`, migrated to head as of Dec 1, 2026). Use the session/direct port (5432), not a transaction pooler, so `SET LOCAL app.tenant_id` stays on the connection. `STONE_ESTIMATOR_DATABASE_URL` is the app role. `STONE_ESTIMATOR_MIGRATION_DATABASE_URL` is the owner URL used only for Alembic. SQLite on Vercel does not persist. A container image is still optional. |
 
 ## 6. Parallel workstreams
 

@@ -2,7 +2,26 @@
 
 Coordination board for agents working from [HANDOFF.md](HANDOFF.md). Claim a row before you start, update it when your status changes, and link your issue and branch. Don't edit other agents' rows. Nobody pushes to `main`; Edward merges.
 
-Stack: Python 3.12+ / FastAPI on `main`. The Next.js direction was dropped on Nov 17, 2026. The shop pages are live at https://stone-estimator.vercel.app (deployed from `main`). There is no hosted Postgres yet, so quote save and supplier-catalog import do not persist in production.
+Stack: Python 3.12+ / FastAPI on `main`. The Next.js direction was dropped on Nov 17, 2026. The shop pages are live at https://stone-estimator.vercel.app (deployed from `main`). Production Postgres is Neon (project "Stone estimator", database `stone_estimator`, one `production` branch). It was checked read-only on Dec 1, 2026; see the Dec 1 update below. Whether the Vercel app is pointed at it has not been checked.
+
+## Update (Dec 1, 2026)
+
+Neon, checked read-only on Dec 1, 2026 (no URLs, prices, or key material read):
+
+- Alembic is at `d4a91c0e6b18`, the latest revision in the repo.
+- Forced row-level security is on `tenants`, `customers`, `quotes`, `api_keys`, and `supplier_catalogs`. The tables are owned by `stone_estimator_owner`, a different role from the app.
+- `stone_estimator_app` is not a superuser, has no `BYPASSRLS`, and has no create-role or create-database rights. It has select/insert/update/delete on the data tables and only select/insert on `tenants`.
+- Data: tenant `t001`, 1 active API key, 9 supplier catalogs imported Nov 20, 2026 (8 active), 1 quote and 1 customer (probably test data).
+- The two owner roles have `BYPASSRLS` (Neon's default for roles it creates). That is fine for migrations. The owner URL must never be set on Vercel.
+- History retention is 6 hours on the Free plan and the `production` branch is not protected. The plan asks for daily backups; no snapshot schedule was checked or set.
+
+Not verified (Edward): the Vercel env vars (`STONE_ESTIMATOR_DATABASE_URL` as the app-role URL, `STONE_ESTIMATOR_DEFAULT_TENANT=t001`) and which key was minted.
+
+Security fix (PR #14, `cursor/hide-internal-breakdown-23fc`): anonymous `POST /v1/estimate/check` used to return `internal_breakdown` for cost-plus requests, which exposed the first tenant's slab markup and labor rates. Without `X-API-Key` the route (and the `/estimate` form) now prices at a sell rate only and returns totals only; cost-plus inputs return 403. A key for the same tenant unlocks cost-plus and the build-up. Anonymous calls are rate limited per client address (`STONE_ESTIMATOR_PUBLIC_ESTIMATE_RATE_LIMIT`, default 30 per minute per process). Add an edge rate-limit rule in Vercel as well; see [docs/production-plan.md](docs/production-plan.md#4-deployment).
+
+Still open on the public side: `GET /estimate?tenant_id=...` shows any tenant's sell band and add-on prices, and the `example` demo tenant is not blocked in production.
+
+Real branding, fonts, and the price book are still files. Vercel has no private persistent disk, so `t001` PDFs return 404 ("no branding config") on the live site, and the price book (including its cost-plus block) is the copy in the repo. Where tenant config lives in production is an open decision; see [docs/production-plan.md](docs/production-plan.md#8-open-questions) question 12.
 
 ## Current state (Nov 19, 2026)
 
@@ -15,10 +34,10 @@ Done and on this branch (not merged):
 
 Still required before the Dec 28, 2026 launch. Edward has to do the items marked **Edward**:
 
-1. **Edward:** Pick Supabase or Neon and set `STONE_ESTIMATOR_DATABASE_URL` (app role) plus `STONE_ESTIMATOR_MIGRATION_DATABASE_URL` (owner). Run `alembic upgrade head`. SQLite on Vercel does not persist.
-2. **Edward:** Run the catalog import against the private `STONE_ESTIMATOR_DATA_DIR` for tenant `t001`. Until then, good/better/best stays empty in production. The price-book sell rate for `t001` already loads from the repo without this step.
+1. **Done in Neon (checked Dec 1, 2026), Edward to confirm on Vercel:** the database, roles, and migrations exist. Confirm `STONE_ESTIMATOR_DATABASE_URL` on Vercel is the `stone_estimator_app` URL and that the owner URL is not set there. SQLite on Vercel does not persist.
+2. **Done (checked Dec 1, 2026):** 9 `t001` supplier catalogs are in Neon, 8 active. Re-run the import when a supplier list changes. Good/better/best on the live site still depends on item 1. The price-book sell rate for `t001` already loads from the repo without this step.
 3. **Edward:** Optional `STONE_ESTIMATOR_DEFAULT_TENANT=t001`. Until then the form opens on the `example` demo book (test rates, 2.5% card fee). `t001` is in the menu.
-4. **Edward:** Create an API key (`python -m stone_estimator.keys create --tenant t001`) after the database exists. Saving and PDF need it.
+4. **Done, rotate as needed:** one active `t001` key exists in Neon. A rotate command is not built yet. Saving and PDF need a key.
 5. **Edward:** Confirm `data/tenants/t001/pricebook.yaml` (`confirmed_by_owner` is still false). The larger-job cutoff is set: strictly over 70 sq ft. Marble band, Chevron, tear-out, edge upgrades, and backsplash prices are still missing.
 6. Put the real tenant's `branding.yaml`, logo PNG, and TTF files in `STONE_ESTIMATOR_DATA_DIR/tenants/t001/` (and `brand/`). The PDF uses them and falls back to Helvetica when a font file is missing. Stripe payment links are not built. Paste-intake is still a stub. Drawings stay deferred.
 
@@ -26,7 +45,7 @@ Prioritized upgrade plan (after this branch):
 
 | Order | Work | Who |
 |---|---|---|
-| 1 | Hosted Postgres, migrations, catalog import, API key, default tenant | Edward, steps above |
+| 1 | Neon database, migrations, catalog import, API key: done. Vercel env check and default tenant | Edward, steps above |
 | 2 | Confirm the t001 price book. Larger-job cutoff is set at strictly over 70 sq ft | Edward confirms the book |
 | 3 | Stripe card link that charges the displayed card total (cash/Zelle stays the base price) | Code, after the database exists |
 | 4 | Drop the real tenant's branding.yaml, logo, and fonts into the private data dir | Edward |
@@ -46,6 +65,7 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 | WS6 | Postgres tenant isolation | `feat/postgres-rls` | 0xwaya Bot | done | | Nov 17, 2026 | FORCE RLS on tenant-scoped tables, non-owner role `stone_estimator_app`, per-transaction `app.tenant_id`. Postgres tests skip without a server. docker-compose and CI service added |
 | WS7 | Supplier sourcing | `feat/supplier-sourcing` | 0xwaya Bot | in progress | | Nov 18, 2026 | Merged supplier lists (every entry kept; same stone at two prices stays two entries). Ballpark good/better/best for preliminary estimates; final uses the measured takeoff and price book. Catalog rows keep the printed name, price, unit, size, and page; `unit_confidence` is printed or inferred. Verification script checks rows against source PDFs. Tests use synthetic fixtures. Parsed costs stay in `STONE_ESTIMATOR_DATA_DIR`. Blanco import is still open. Drawings stay deferred as a later feature. |
 | WS8 | Shop pages: book price, inch intake, catalog DB | `cursor/estimate-intake-upgrade-dfdd` | 0xwaya Bot | ready for review | | Nov 19, 2026 | `/` and `/estimate` on FastAPI. Book sell rate and add-on prices load on the form. Dimensions are inches. `import_db_catalogs` loads private YAML into Postgres (`supplier_catalogs`, forced RLS). Estimator reads the DB when that tenant has rows, else the data dir. Header overflow/blur fixed. Synthetic catalog tests only |
+| WS9 | Public estimate hardening | `cursor/hide-internal-breakdown-23fc` | Cursor cloud agent | ready for review | #14 | Dec 1, 2026 | Anonymous estimate: rate pricing and totals only, no `internal_breakdown`, per-client rate limit. Keyed requests keep cost-plus. Next: production config guard, preflight command, `/health/ready`, catalog DB errors surfaced in production |
 
 ## Product direction (Edward, Nov 18, 2026)
 
@@ -77,9 +97,9 @@ Two products on one shared engine, not two codebases. The shared core is tenants
 
 ## Waiting on Edward
 
-Hosted Postgres (Supabase or Neon) and the two database URLs · `alembic upgrade head` · catalog import for `t001` · API key · optional `STONE_ESTIMATOR_DEFAULT_TENANT=t001` · confirm the t001 price book · Chevron category and price · marble band · real tenant logo and font files in the private data dir · county coverage · which of the two November 2025 CitiQuartz sheets is current (the non-copy file is the active import for now) · whether to apply a CitiQuartz price adjustment (left at 0; flagged as possibly understated).
+Confirm the Vercel env (app-role database URL, no owner URL) · `STONE_ESTIMATOR_DEFAULT_TENANT=t001` · edge rate-limit rule in Vercel · decision on where tenant config lives in production · optional Neon snapshot schedule and branch protection · confirm the t001 price book · Chevron category and price · marble band · real tenant logo and font files in the private data dir · county coverage · which of the two November 2025 CitiQuartz sheets is current (the non-copy file is the active import for now) · whether to apply a CitiQuartz price adjustment (left at 0; flagged as possibly understated).
 
-The app host is Vercel (https://stone-estimator.vercel.app, from `main`). The database host is still open. Exact commands are in [README.md](README.md) and [docs/production-plan.md](docs/production-plan.md#catalog-import-runbook).
+The app host is Vercel (https://stone-estimator.vercel.app, from `main`). The database host is Neon. Exact commands are in [README.md](README.md) and [docs/production-plan.md](docs/production-plan.md#catalog-import-runbook).
 
 ## Contract changes
 
