@@ -82,6 +82,17 @@ class TenantContext:
     session: Session
 
 
+def optional_api_key(request: Request) -> Iterator[TenantContext | None]:
+    """Anonymous when ``X-API-Key`` is absent; otherwise the key has to be valid.
+
+    A key that is present but wrong is a 401, never a quiet downgrade to anonymous.
+    """
+    if request.headers.get("X-API-Key") is None:
+        yield None
+        return
+    yield from require_api_key(request)
+
+
 def require_api_key(request: Request) -> Iterator[TenantContext]:
     """Resolve ``X-API-Key`` to a tenant and bind that tenant for the transaction.
 

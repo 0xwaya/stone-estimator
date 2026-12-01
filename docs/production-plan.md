@@ -177,6 +177,7 @@ Summary (Postgres, every table keyed by tenant, money in integer cents, rates as
 - Vercel has no hosted database. The default SQLite file does not persist there, so quote save, API keys, and catalog import do nothing useful until `STONE_ESTIMATOR_DATABASE_URL` points at Postgres.
 - Price books in `data/tenants/` (the `example` demo book and `t001`) are in the repo and are what the live form reads today. Supplier YAML is not in the repo and must not be added to the Vercel bundle.
 - Managed Postgres with daily backups (Supabase or Neon). Private storage for PDFs is still open.
+- The unauthenticated estimate (`POST /v1/estimate/check` without `X-API-Key`, and the `/estimate` form) is customer-facing: rate pricing and totals only, no `internal_breakdown`, and cost-plus inputs return 403. A valid key for the same tenant unlocks cost-plus and the internal build-up. Anonymous requests are limited per client address by `STONE_ESTIMATOR_PUBLIC_ESTIMATE_RATE_LIMIT` (default 30 per minute per process). Serverless runs many processes, so Edward should also add an edge rate-limit rule in the Vercel firewall, and set `STONE_ESTIMATOR_CLIENT_IP_HEADER=X-Forwarded-For` once confirmed that Vercel overwrites it with the client address. If that header is set and a request lacks it, the request fails with 400.
 - Secrets in the host's environment settings only. `.env.example` holds names, never values.
 - CI runs ruff and pytest on every pull request.
 

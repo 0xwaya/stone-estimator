@@ -47,9 +47,17 @@ class Settings(BaseSettings):
     # Optional bootstrap key. When set, a matching X-API-Key is accepted and only its
     # hash is stored. Empty disables it. Never commit a value.
     api_key: str | None = None
+    # Unauthenticated estimates allowed per client address per minute, per server
+    # process. 0 turns the limit off, which has to be chosen on purpose. A serverless
+    # host runs many processes, so also set a firewall rate-limit rule at the edge.
+    public_estimate_rate_limit: int = Field(default=30, ge=0)
+    # Header that carries the real client address behind a proxy (Vercel sets
+    # X-Forwarded-For). Empty uses the socket address. Set it only when a trusted proxy
+    # overwrites the header, because a client can send any value otherwise.
+    client_ip_header: str | None = None
     # TODO: LLM provider settings and storage bucket once those layers exist.
 
-    @field_validator("migration_database_url", "api_key", mode="before")
+    @field_validator("migration_database_url", "api_key", "client_ip_header", mode="before")
     @classmethod
     def _blank_optional(cls, value: object) -> object:
         if value is None or (isinstance(value, str) and not value.strip()):

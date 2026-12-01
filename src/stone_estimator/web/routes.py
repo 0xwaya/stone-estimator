@@ -7,8 +7,9 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from stone_estimator.api.estimate import check_estimate
+from stone_estimator.api.estimate import run_estimate_check
 from stone_estimator.config import Settings, get_settings
+from stone_estimator.ratelimit import enforce_public_rate_limit
 from stone_estimator.web.forms import (
     PLACEHOLDER_ADDRESS,
     PLACEHOLDER_NAME,
@@ -91,7 +92,8 @@ async def estimate(request: Request, settings: SettingsDep):
     status_code = 200
     if pricing and state.request is not None and not state.errors:
         try:
-            checked = check_estimate(state.request, settings)
+            enforce_public_rate_limit(request, settings)
+            checked = run_estimate_check(state.request, settings, keyed=False)
         except HTTPException as exc:
             if isinstance(exc.detail, str):
                 detail = exc.detail
@@ -104,7 +106,7 @@ async def estimate(request: Request, settings: SettingsDep):
                 state.errors.extend(checked.errors or ["That estimate could not be priced."])
             else:
                 result = present_check(checked)
-    if pricing and state.errors:
+    if pricing and state.errors and status_code != 429:
         status_code = 422
     return _page(
         request,
