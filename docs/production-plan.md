@@ -1,6 +1,6 @@
 # Stone Estimator: production plan
 
-Updated Nov 19, 2026 (ET). **Stack: Python 3.12+ with FastAPI, on `main`.** A Next.js app was considered and dropped on Nov 17, 2026. The shop UI is server-rendered (Jinja, one CSS file, one estimate script) and is live at https://stone-estimator.vercel.app. High-level plan for a standalone estimating and quoting product. For the build instructions coding agents follow, see [HANDOFF.md](../HANDOFF.md).
+Updated Dec 1, 2026 (ET). **Stack: Python 3.12+ with FastAPI, on `main`.** A Next.js app was considered and dropped on Nov 17, 2026. The shop UI is server-rendered (Jinja, one CSS file, one estimate script) and is live at https://stone-estimator.vercel.app. High-level plan for a standalone estimating and quoting product. For the build instructions coding agents follow, see [HANDOFF.md](../HANDOFF.md).
 
 Contents: [Product](#product) · [1. MVP scope](#1-mvp-scope) · [Sales tax](#sales-tax) · [Branding kit](#branding-kit-placeholder) · [2. Stack and architecture](#2-stack-and-architecture) · [3. Data model](#3-data-model) · [4. Deployment](#4-deployment) · [5. Roadmap](#5-roadmap) · [6. Monetization](#6-monetization) · [7. Risks](#7-risks) · [8. Open questions](#8-open-questions) · [Cursor Collaboration Setup](#cursor-collaboration-setup)
 
@@ -145,7 +145,7 @@ A tenant's own quote branding lives outside the repo at `STONE_ESTIMATOR_DATA_DI
 | Language | Python 3.12+ |
 | Web framework | FastAPI, served by uvicorn |
 | Models and validation | pydantic v2, pydantic-settings for config |
-| Database | SQLAlchemy 2 + Alembic; SQLite for local/dev, Postgres in production (Supabase is an option; row-level security is a next step) |
+| Database | SQLAlchemy 2 + Alembic; SQLite for local/dev, Postgres in production (Neon; forced row-level security on every tenant table) |
 | PDF | ReportLab 5.1.0 (pure Python, no system libraries) |
 | Config data | YAML per tenant (price book, branding) and a shared tax-rate table |
 | Payments | Stripe (subscriptions; payment links for customer card payments) |
@@ -159,6 +159,7 @@ Guardrails:
 - **PII scrub** before any text is sent to a model; contact fields never go to the model.
 - **Strict structured output** from the model, validated against a schema; on failure the request fails and the user fills the form. No silent defaults.
 - **Human approval** before a quote is final or rendered.
+- **No internal cost data on public routes.** Anonymous requests never get the cost build-up (`internal_breakdown`), cost-plus pricing, or supplier unit costs. Those need a key for the same tenant. A test fails if the public response carries them.
 - **Usage caps** on model calls per tenant.
 
 ## 3. Data model
@@ -174,9 +175,11 @@ Summary (Postgres, every table keyed by tenant, money in integer cents, rates as
 ## 4. Deployment
 
 - The FastAPI app is deployed on Vercel from `main`: https://stone-estimator.vercel.app. Do not change the Vercel project settings or env vars from an agent. A container image is still optional.
-- Vercel has no hosted database. The default SQLite file does not persist there, so quote save, API keys, and catalog import do nothing useful until `STONE_ESTIMATOR_DATABASE_URL` points at Postgres.
+- Production database is Neon (project "Stone estimator", database `stone_estimator`, branch `production`). Checked read-only on Dec 1, 2026: migrated to `d4a91c0e6b18`, forced row-level security on the five tenant tables, tables owned by `stone_estimator_owner`, app role `stone_estimator_app` is not a superuser and has no `BYPASSRLS`, 9 `t001` supplier catalogs imported (8 active), one active key. Not checked: the Vercel env vars. The default SQLite file does not persist on Vercel, so quote save and API keys do nothing useful until `STONE_ESTIMATOR_DATABASE_URL` there is the app-role Neon URL.
+- Neon plan and backups: Free plan, 6-hour history retention, `production` branch not protected. This is shorter than the daily backups below. A snapshot schedule or a paid plan is Edward's decision.
+- The two Neon owner roles have `BYPASSRLS` (Neon's default). Use the owner URL only for Alembic, never on Vercel.
 - Price books in `data/tenants/` (the `example` demo book and `t001`) are in the repo and are what the live form reads today. Supplier YAML is not in the repo and must not be added to the Vercel bundle.
-- Managed Postgres with daily backups (Supabase or Neon). Private storage for PDFs is still open.
+- Managed Postgres with daily backups (Neon). Private storage for PDFs is still open.
 - The unauthenticated estimate (`POST /v1/estimate/check` without `X-API-Key`, and the `/estimate` form) is customer-facing: rate pricing and totals only, no `internal_breakdown`, and cost-plus inputs return 403. A valid key for the same tenant unlocks cost-plus and the internal build-up. Anonymous requests are limited per client address by `STONE_ESTIMATOR_PUBLIC_ESTIMATE_RATE_LIMIT` (default 30 per minute per process). Serverless runs many processes, so Edward should also add an edge rate-limit rule in the Vercel firewall, and set `STONE_ESTIMATOR_CLIENT_IP_HEADER=X-Forwarded-For` once confirmed that Vercel overwrites it with the client address. If that header is set and a request lacks it, the request fails with 400.
 - Secrets in the host's environment settings only. `.env.example` holds names, never values.
 - CI runs ruff and pytest on every pull request.
@@ -185,7 +188,7 @@ Summary (Postgres, every table keyed by tenant, money in integer cents, rates as
 
 Edward runs this from a machine that already has the private supplier YAML. Nothing in this list is committed. Do not paste the URLs into the repo, a PR, or a chat log that gets archived with the code.
 
-1. Choose Supabase or Neon. Create a database. Both speak `postgresql+psycopg`.
+1. Neon was chosen and the database exists (Dec 1, 2026). Steps 1 to 4 are kept as the runbook for a new database or a new environment. Supabase would also work with `postgresql+psycopg`.
 2. Use a direct or session connection on port 5432. Do not use a transaction-mode pooler (Supabase's 6543 pooler). The app sets `app.tenant_id` for the transaction, and a transaction pooler can drop that.
 3. Two URLs:
    - Owner URL, for Alembic only (`STONE_ESTIMATOR_MIGRATION_DATABASE_URL`). This role can create the app role and policies.
@@ -213,7 +216,7 @@ The import prints how many catalogs and items were written. It does not print pr
 
 | Order | What | Blocked on |
 |---|---|---|
-| 1 | Postgres, migrations, catalog import, API key, default tenant | Edward, runbook above |
+| 1 | Neon database, migrations, catalog import, one key: done (Dec 1, 2026). Vercel env check and default tenant: open | Edward, runbook above |
 | 2 | Confirm the t001 price book. The larger-job cutoff is strictly over 70 sq ft | Edward confirms the book |
 | 3 | Stripe payment link for the card total only. Cash/Zelle stays the base price | Database, and Edward's Stripe account |
 | 4 | Drop branding.yaml, the logo, and the font files into the private data dir | Edward |
@@ -275,10 +278,12 @@ None of these is stone- or countertop-specific. Suggested tiers are in the [Prod
 5. **Ohio county rate config:** confirm the counties to support and who updates rates each quarter.
 6. **Pricing import:** confirm the imported price book; add the marble band and tear-out, edge-upgrade and backsplash prices.
 7. **Branding kit:** where it is.
-8. **Database host:** Supabase or Neon. The app host is Vercel. Postgres row-level security is in the migrations, including `supplier_catalogs`. The production URL is not set.
+8. **Database host:** Neon (decided; set up Nov 20, 2026). The app host is Vercel. Open: confirm the Vercel `STONE_ESTIMATOR_DATABASE_URL` is the app-role URL, and whether to set a snapshot schedule.
 9. **Product name.**
 10. **Large-job cutoff** so 60/40 can be applied automatically on larger jobs. The new-vs-repeat field (`customer_relationship`) is in place.
 11. **Supplier lists:** confirm the unit on each book when the page does not print one; add further suppliers as files arrive.
+12. **Tenant config in production:** branding (`branding.yaml`, logo, fonts) and the price book are files, and Vercel has no private persistent disk. Today `t001` PDFs return 404 on the live site and the price book is the repo copy, cost-plus block included. Options: Neon tables with forced row-level security (proposed, extends `supplier_catalogs`), private object storage, or bundling the private folder at deploy time. The cost-plus block should be readable only by the server and by keyed requests. Not decided.
+13. **Pooled Neon connection:** the runbook says a transaction-mode pooler can drop `app.tenant_id`. The app sets it with a transaction-local `set_config`, which should survive transaction pooling, and serverless needs pooling to avoid exhausting connections. Untested. Test it on a temporary Neon branch before changing the runbook; psycopg prepared statements are the likely risk.
 
 ## Cursor Collaboration Setup
 
