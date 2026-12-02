@@ -70,6 +70,25 @@ python -m stone_estimator.keys create --tenant t001 --name "shop laptop"
 
 The estimator reads `supplier_catalogs` for that tenant when the table has rows, and falls back to the YAML directory when it does not. A missing or empty database does not fail the estimate. The step-by-step for production is in [docs/production-plan.md](docs/production-plan.md#catalog-import-runbook).
 
+Tenant price book and branding live in Postgres in production (`tenant_pricebooks` and `tenant_brand_files`, forced row-level security, same pattern as `supplier_catalogs`). The private folder stays on the owner's computer, outside this checkout. One command validates it and loads it:
+
+```bash
+# Check the folder first. No database needed.
+python -m stone_estimator.import_tenant_config --tenant t001 \
+  --data-dir "$STONE_ESTIMATOR_DATA_DIR" --dry-run
+
+# Load it. STONE_ESTIMATOR_DATABASE_URL is the app-role URL; run `alembic upgrade head`
+# with the owner URL first.
+python -m stone_estimator.import_tenant_config --tenant t001 \
+  --data-dir "$STONE_ESTIMATOR_DATA_DIR"
+```
+
+Flags: `--tenant` (required), `--data-dir` (required, the private data folder), `--only all|pricebook|branding` (default `all`), `--dry-run`. It reads `<data-dir>/tenants/<tenant>/pricebook.yaml` (cost-plus block included), `branding.yaml`, and `brand/` (png, jpg, svg, ttf, otf; 2 MiB per file, 12 MiB total). It checks everything before it writes, writes in one transaction, and prints counts and file names only. A logo or font that the profile names and `brand/` lacks is an error. It never changes `confirmed_by_owner` and never fills a missing price. Re-running is safe and reports `unchanged`.
+
+On Vercel (or with `STONE_ESTIMATOR_ENVIRONMENT=production`) the app reads this config from the database only. A tenant with no rows is an error, not a read of the bundled files, and a database error is not swallowed. Locally the files under `STONE_ESTIMATOR_DATA_DIR` are still used when the database has no rows for the tenant. In hosted mode the `/estimate` book menu lists only `STONE_ESTIMATOR_DEFAULT_TENANT`.
+
+`data/tenants/t001/pricebook.yaml` in this repo no longer has the cost-plus block. The golden cost-plus tests skip unless `STONE_ESTIMATOR_PRIVATE_DATA_DIR` points at a private data folder that has it.
+
 Endpoints:
 
 - `GET /health` (public)
