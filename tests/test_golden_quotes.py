@@ -208,10 +208,17 @@ CASES: list[dict[str, Any]] = [
 ]
 
 
+def skip_without_cost_plus(book: PriceBook, request: dict[str, Any]) -> None:
+    """The repo copy of the book has no cost-plus settings; the private copy does."""
+    if request.get("pricing_mode") == "cost_plus" and book.cost_plus is None:
+        pytest.skip("needs the private price book: set STONE_ESTIMATOR_PRIVATE_DATA_DIR")
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
 def test_past_quote_reproduces_to_the_cent(
     case: dict[str, Any], t001_book: PriceBook, tax_table: TaxTable
 ) -> None:
+    skip_without_cost_plus(t001_book, case["request"])
     # Pin the card fee to what the historic quote used (None = no card line), so the
     # tenant's current rate doesn't change past quotes.
     payment = t001_book.payment.model_copy(update={"card_fee_bps": case.get("card_fee_bps")})
@@ -242,6 +249,7 @@ def test_q1047_legacy_tax_line_is_flagged(t001_book: PriceBook, tax_table: TaxTa
 
 
 def test_q1050_cost_plus_clears_profit_floor(t001_book: PriceBook, tax_table: TaxTable) -> None:
+    skip_without_cost_plus(t001_book, CASES[4]["request"])
     quote = price_quote(req(**CASES[4]["request"]), t001_book, tax_table)
     assert "Minimum job adjustment" not in {b.description for b in quote.internal_breakdown}
     assert all(not b.shown_on_quote for b in quote.internal_breakdown)

@@ -45,14 +45,9 @@ price_lists:
       sink_18ga_stainless:   {description: "18-gauge stainless kitchen sink", unit_price_cents: 12000}
       sink_16ga_upgrade:     {description: "16-gauge stainless kitchen sink upgrade", unit_price_cents: 29000}
 
-# Cost-plus mode (internal). Raw margins live here only, never in docs.
-cost_plus:
-  slab_markup_bps: 2000
-  fab_install_cents_per_sq_ft: 1000
-  fabricator_installer_cents_per_sq_ft: 2600
-  min_profit_cents: 100000
-  min_profit_small_job_cents: 50000
-  small_job_max_sq_ft: 35
+# Cost-plus settings are private tenant config. They are not in this file: production reads
+# them from the database (python -m stone_estimator.import_tenant_config), and the full
+# book stays in the private data folder. Without them, good/better/best stays empty.
 
 # Deposit rules — apply to every quote, first match wins:
 #   - 10 sq ft or less: lump sum on completion (beats the other rules).

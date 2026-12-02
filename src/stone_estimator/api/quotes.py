@@ -19,11 +19,12 @@ from stone_estimator.db.deps import TenantContext, require_api_key
 from stone_estimator.db.models import QuoteRow
 from stone_estimator.db.repository import NotFound, TenantRepository
 from stone_estimator.pipeline.models import Quote, QuoteRequest
-from stone_estimator.pipeline.pricebook import PricingConfigError, load_pricebook, tenant_dir
+from stone_estimator.pipeline.pricebook import PricingConfigError
 from stone_estimator.pipeline.pricing import price_quote
-from stone_estimator.pipeline.render import RenderError, load_brand_profile, render_quote_pdf
+from stone_estimator.pipeline.render import RenderError, render_quote_pdf
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import TaxConfigError, load_tax_table
+from stone_estimator.tenant_config import load_tenant_pricebook, tenant_brand
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ def create_quote(body: QuoteRequest, ctx: Auth, settings: SettingsDep) -> QuoteR
     if body.tenant_id != ctx.tenant_id:
         raise HTTPException(status_code=403, detail="tenant_id does not match the API key")
     try:
-        book = load_pricebook(settings.data_dir, ctx.tenant_id)
+        book = load_tenant_pricebook(settings, ctx.tenant_id, session=ctx.session)
     except PricingConfigError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     try:
@@ -140,13 +141,13 @@ def quote_pdf(quote_id: int, ctx: Auth, settings: SettingsDep, draft: bool = Fal
     if (row.status != "approved" or not quote.approved) and not draft:
         raise HTTPException(status_code=409, detail="quote is not approved")
     try:
-        brand = load_brand_profile(settings.data_dir, ctx.tenant_id)
-        pdf = render_quote_pdf(
-            quote,
-            brand,
-            allow_draft=not quote.approved,
-            brand_dir=tenant_dir(settings.data_dir, ctx.tenant_id),
-        )
+        with tenant_brand(settings, ctx.tenant_id, session=ctx.session) as (brand, brand_dir):
+            pdf = render_quote_pdf(
+                quote,
+                brand,
+                allow_draft=not quote.approved,
+                brand_dir=brand_dir,
+            )
     except RenderError as exc:
         message = str(exc)
         status = 409 if "not approved" in message else 404
