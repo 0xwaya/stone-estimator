@@ -4,6 +4,20 @@ Coordination board for agents working from [HANDOFF.md](HANDOFF.md). Claim a row
 
 Stack: Python 3.12+ / FastAPI on `main`. The Next.js direction was dropped on Nov 17, 2026. The shop pages are live at https://stone-estimator.vercel.app (deployed from `main`). Production Postgres is Neon (project "Stone estimator", database `stone_estimator`, one `production` branch). It was checked read-only on Dec 1, 2026; see the Dec 1 update below. Whether the Vercel app is pointed at it has not been checked.
 
+## Update (Dec 2, 2026): tenant config in Neon
+
+Branch `cursor/tenant-config-neon-23fc` (PR for Edward to merge; not on `main`):
+
+- New tables `tenant_pricebooks` and `tenant_brand_files` (migration `e7a3b9d15c24`), forced RLS, same policy as `supplier_catalogs`. They hold the full price book (cost-plus block included) and `branding.yaml` plus `brand/` files.
+- `python -m stone_estimator.import_tenant_config --tenant t001 --data-dir "$STONE_ESTIMATOR_DATA_DIR" [--only all|pricebook|branding] [--dry-run]` validates and loads them. It prints no prices, never changes `confirmed_by_owner`, and never fills the open price lines (marble band, Chevron, tear-out, edge upgrades, backsplash, dishwasher-bracket sell price).
+- Estimate, quote, form, and PDF routes read the database first. On Vercel or `STONE_ESTIMATOR_ENVIRONMENT=production` there is no fallback to bundled files, and a database error is surfaced. Good/better/best uses the database book's cost-plus block plus `supplier_catalogs`.
+- `data/tenants/t001/pricebook.yaml` in the repo has no cost-plus block. Golden cost-plus tests need `STONE_ESTIMATOR_PRIVATE_DATA_DIR`. The margins remain in git history (private repo).
+- Anonymous `/v1/estimate/check` JSON no longer has an `internal_breakdown` key at all.
+- ReportLab fonts are registered by content hash, so two tenants with same-named font files cannot get each other's fonts.
+- Deploy order: `alembic upgrade head` (owner URL), run the import (app URL), then merge. See [docs/production-plan.md](docs/production-plan.md#tenant-config-import-runbook).
+
+Left alone: supplier YAMLs, the email kit, and the quote template (Phase 3 reference). Still open: the public `GET /estimate?tenant_id=...` band, blocking the `example` tenant in production, catalog DB errors that still fall back to files, `/health/ready`, a key `rotate` command, Neon snapshots.
+
 ## Update (Dec 1, 2026)
 
 Neon, checked read-only on Dec 1, 2026 (no URLs, prices, or key material read):
@@ -21,7 +35,7 @@ Security fix (PR #14, `cursor/hide-internal-breakdown-23fc`): anonymous `POST /v
 
 Still open on the public side: `GET /estimate?tenant_id=...` shows any tenant's sell band and add-on prices, and the `example` demo tenant is not blocked in production.
 
-Real branding, fonts, and the price book are still files. Vercel has no private persistent disk, so `t001` PDFs return 404 ("no branding config") on the live site, and the price book (including its cost-plus block) is the copy in the repo. Where tenant config lives in production is an open decision; see [docs/production-plan.md](docs/production-plan.md#8-open-questions) question 12.
+As of Dec 1, real branding, fonts, and the price book were files, so `t001` PDFs returned 404 on the live site and the repo price book carried the cost-plus block. The Dec 2 update above moves them into Neon.
 
 ## Current state (Nov 19, 2026)
 
@@ -66,6 +80,7 @@ Status values: `open`, `claimed`, `in progress`, `blocked`, `ready for review`, 
 | WS7 | Supplier sourcing | `feat/supplier-sourcing` | 0xwaya Bot | in progress | | Nov 18, 2026 | Merged supplier lists (every entry kept; same stone at two prices stays two entries). Ballpark good/better/best for preliminary estimates; final uses the measured takeoff and price book. Catalog rows keep the printed name, price, unit, size, and page; `unit_confidence` is printed or inferred. Verification script checks rows against source PDFs. Tests use synthetic fixtures. Parsed costs stay in `STONE_ESTIMATOR_DATA_DIR`. Blanco import is still open. Drawings stay deferred as a later feature. |
 | WS8 | Shop pages: book price, inch intake, catalog DB | `cursor/estimate-intake-upgrade-dfdd` | 0xwaya Bot | ready for review | | Nov 19, 2026 | `/` and `/estimate` on FastAPI. Book sell rate and add-on prices load on the form. Dimensions are inches. `import_db_catalogs` loads private YAML into Postgres (`supplier_catalogs`, forced RLS). Estimator reads the DB when that tenant has rows, else the data dir. Header overflow/blur fixed. Synthetic catalog tests only |
 | WS9 | Public estimate hardening | `cursor/hide-internal-breakdown-23fc` | Cursor cloud agent | ready for review | #14 | Dec 1, 2026 | Anonymous estimate: rate pricing and totals only, no `internal_breakdown`, per-client rate limit. Keyed requests keep cost-plus. Next: production config guard, preflight command, `/health/ready`, catalog DB errors surfaced in production |
+| WS10 | Tenant config in Neon | `cursor/tenant-config-neon-23fc` | Cursor cloud agent | ready for review | | Dec 2, 2026 | `tenant_pricebooks` and `tenant_brand_files` with forced RLS, `import_tenant_config` command, DB-only config in production, repo t001 book without cost-plus, anonymous JSON without `internal_breakdown`, font cache keyed by content |
 
 ## Product direction (Edward, Nov 18, 2026)
 

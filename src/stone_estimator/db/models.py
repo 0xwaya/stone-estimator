@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
 )
@@ -100,6 +101,46 @@ class SupplierCatalogRow(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     effective_on: Mapped[date] = mapped_column(Date)
     payload: Mapped[dict] = mapped_column(JSON)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TenantPricebookRow(Base):
+    """A tenant's full price book, including the private cost-plus settings.
+
+    ``payload`` is a validated ``PriceBook``. It is read only by the server. The
+    cost-plus block inside it must never reach a customer-facing response.
+    """
+
+    __tablename__ = "tenant_pricebooks"
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_tenant_pricebooks_tenant"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    payload: Mapped[dict] = mapped_column(JSON)
+    sha256: Mapped[str] = mapped_column(String(64))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TenantBrandFileRow(Base):
+    """One file of a tenant's brand kit: ``branding.yaml`` or ``brand/<file>``.
+
+    The layout mirrors the tenant folder, so the PDF renderer reads the same
+    structure whether it came from disk or from here.
+    """
+
+    __tablename__ = "tenant_brand_files"
+    __table_args__ = (UniqueConstraint("tenant_id", "path", name="uq_tenant_brand_files_path"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    path: Mapped[str] = mapped_column(String(200))
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

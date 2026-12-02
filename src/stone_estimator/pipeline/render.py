@@ -9,6 +9,7 @@ three party columns, project scope, a pricing table, a payment box, terms, and a
 footer band. A long quote may continue onto a second page; the footer repeats.
 """
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -177,8 +178,11 @@ def _italic_sibling(regular: Path | None) -> Path | None:
 def _register_font_file(path: Path | None) -> str | None:
     if path is None:
         return None
-    key = "brand-" + (_normalize_font_name(path.name)[:48] or "face")
     try:
+        # ReportLab's font registry is process-wide. Key it by file content, not just the
+        # name, so two tenants that both ship "Manrope-Regular.ttf" never share a face.
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        key = f"brand-{_normalize_font_name(path.name)[:40] or 'face'}-{digest}"
         if key not in pdfmetrics.getRegisteredFontNames():
             pdfmetrics.registerFont(TTFont(key, str(path)))
         pdfmetrics.getFont(key)
@@ -288,6 +292,43 @@ def _resolve_logo(logo_path: str | None, brand_dir: Path | None) -> Path | None:
         if path.is_file():
             return path
     return None
+
+
+def brand_asset_problems(brand: BrandProfile, brand_dir: Path) -> list[str]:
+    """Why this brand kit would render with a missing logo or a fallback font.
+
+    Empty means every logo and font the profile asks for resolves to a file that loads.
+    The renderer itself falls back to Helvetica quietly; importing a kit uses this to
+    refuse one that would.
+    """
+    problems: list[str] = []
+    wanted = (
+        ("heading_font_file", brand.heading_font_file),
+        ("body_font_file", brand.body_font_file),
+        ("body_bold_font_file", brand.body_bold_font_file),
+    )
+    for label, name in wanted:
+        if name and _explicit_font_file(brand_dir, name) is None:
+            problems.append(f"{label} {name!r} is not in the brand folder")
+    for label, name, file_name in (
+        ("heading_font", brand.heading_font, brand.heading_font_file),
+        ("body_font", brand.body_font, brand.body_font_file),
+    ):
+        if name and not file_name and _font_file(brand_dir, name) is None:
+            problems.append(f"{label} {name!r} matches no static .ttf or .otf file")
+    faces = {
+        "heading": _explicit_font_file(brand_dir, brand.heading_font_file)
+        or _font_file(brand_dir, brand.heading_font),
+        "body": _explicit_font_file(brand_dir, brand.body_font_file)
+        or _font_file(brand_dir, brand.body_font),
+        "bold": _explicit_font_file(brand_dir, brand.body_bold_font_file),
+    }
+    for label, path in faces.items():
+        if path is not None and _register_font_file(path) is None:
+            problems.append(f"the {label} font file {path.name!r} could not be loaded")
+    if brand.logo_path and _resolve_logo(brand.logo_path, brand_dir) is None:
+        problems.append(f"logo_path {brand.logo_path!r} is not in the brand folder")
+    return problems
 
 
 def load_brand_profile(data_dir: Path, tenant_id: str) -> BrandProfile:

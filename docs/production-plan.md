@@ -209,8 +209,31 @@ python -m stone_estimator.keys create --tenant t001 --name "shop laptop"
 The import prints how many catalogs and items were written. It does not print prices. If it prints `no supplier catalogs were imported`, the YAML is not at `tenants/t001/suppliers/*.yaml` under that data directory. PDF-to-YAML is the older command `python -m stone_estimator.stone.import_catalog` and also writes only into the private directory.
 
 5. In the Vercel project (Edward, not an agent): set `STONE_ESTIMATOR_DATABASE_URL` to the app URL. Optionally set `STONE_ESTIMATOR_DEFAULT_TENANT=t001` so the form opens on that book instead of `example`. Redeploy so the new env is picked up. Do not set the owner URL on Vercel. Do not upload supplier YAML.
-6. Open `/estimate`, choose `t001`. The quartz book price should read from `data/tenants/t001/pricebook.yaml` (about $60.00–$78.00 per sq ft at 3 cm, as of the Nov 11, 2026 list). After the import, a preliminary estimate with no installed price also shows good / better / best. Those totals are customer prices. The page must not show supplier unit costs.
+6. Open `/estimate`, choose `t001`. The quartz book price should read from the database price book (about $60.00–$78.00 per sq ft at 3 cm, as of the Nov 11, 2026 list) once the tenant config import below has run. After the import, a preliminary estimate with no installed price also shows good / better / best. Those totals are customer prices. The page must not show supplier unit costs.
 7. The first tenant's larger-job cutoff is set: strictly over 70 sq ft. Exactly 70 stays 50/50 for a repeat customer. 71 is 60/40. A new contractor is 60/40 either way, once the job is over 10 sq ft.
+
+### Tenant config import runbook
+
+Price book (cost-plus included) and branding (profile, logo, seal, fonts) are stored per tenant in `tenant_pricebooks` and `tenant_brand_files`, with forced row-level security. The private folder stays on the owner's computer. Nothing private is committed. Supplier YAML and the email and quote-template kits are not part of this import.
+
+Order matters, because a hosted deploy reads this config from the database only:
+
+1. Check out the PR branch (discard any local edit to `data/tenants/t001/pricebook.yaml` first; the notes live in the private copy, not the repo).
+2. `alembic upgrade head` with `STONE_ESTIMATOR_MIGRATION_DATABASE_URL` set to the owner URL. Revision `e7a3b9d15c24` creates both tables, grants the app role DML, and enables and forces RLS.
+3. With `STONE_ESTIMATOR_DATABASE_URL` set to the app-role URL, validate and load:
+
+```bash
+python -m stone_estimator.import_tenant_config --tenant t001 \
+  --data-dir "$STONE_ESTIMATOR_DATA_DIR" --dry-run
+python -m stone_estimator.import_tenant_config --tenant t001 \
+  --data-dir "$STONE_ESTIMATOR_DATA_DIR"
+```
+
+   Flags: `--tenant`, `--data-dir`, `--only all|pricebook|branding`, `--dry-run`. The command validates everything first and writes in one transaction. It prints counts, file names, and the names of open items (empty bands, missing cost-plus, `confirmed_by_owner` false). It prints no prices, margins, or URLs, and it leaves `confirmed_by_owner` as the file has it.
+4. Confirm `STONE_ESTIMATOR_DEFAULT_TENANT=t001` on Vercel (Edward). In hosted mode the book menu lists only that tenant, and any tenant with no rows (including `example`) returns an error instead of reading bundled files.
+5. Merge and deploy. Deploying before step 3 makes `t001` estimates and PDFs fail loudly. That is intended: production never falls back to files.
+
+Re-run step 3 whenever the price book or brand kit changes. A brand file removed from `brand/` is removed from the database. Cost-plus margins are still in this repo's git history from before this change, which is acceptable only while the repository stays private.
 
 ### Upgrade plan (to Dec 28, 2026)
 
@@ -219,7 +242,7 @@ The import prints how many catalogs and items were written. It does not print pr
 | 1 | Neon database, migrations, catalog import, one key: done (Dec 1, 2026). Vercel env check and default tenant: open | Edward, runbook above |
 | 2 | Confirm the t001 price book. The larger-job cutoff is strictly over 70 sq ft | Edward confirms the book |
 | 3 | Stripe payment link for the card total only. Cash/Zelle stays the base price | Database, and Edward's Stripe account |
-| 4 | Drop branding.yaml, the logo, and the font files into the private data dir | Edward |
+| 4 | Keep branding.yaml, the logo, and the font files in the private data dir, then run `import_tenant_config` | Edward |
 | 5 | Marble band, Chevron, backsplash, edge, and tear-out prices | Edward |
 | 6 | Paste intake that the user confirms before pricing | Code |
 | Later | Drawings, email, general-contractor trades | After launch |
@@ -282,7 +305,7 @@ None of these is stone- or countertop-specific. Suggested tiers are in the [Prod
 9. **Product name.**
 10. **Large-job cutoff** so 60/40 can be applied automatically on larger jobs. The new-vs-repeat field (`customer_relationship`) is in place.
 11. **Supplier lists:** confirm the unit on each book when the page does not print one; add further suppliers as files arrive.
-12. **Tenant config in production:** branding (`branding.yaml`, logo, fonts) and the price book are files, and Vercel has no private persistent disk. Today `t001` PDFs return 404 on the live site and the price book is the repo copy, cost-plus block included. Options: Neon tables with forced row-level security (proposed, extends `supplier_catalogs`), private object storage, or bundling the private folder at deploy time. The cost-plus block should be readable only by the server and by keyed requests. Not decided.
+12. **Tenant config in production:** decided (Edward, Dec 2, 2026): Neon tables with forced row-level security, loaded with `import_tenant_config` (see the runbook above). Open: whether to move brand binaries to object storage later, and a key `rotate` command.
 13. **Pooled Neon connection:** the runbook says a transaction-mode pooler can drop `app.tenant_id`. The app sets it with a transaction-local `set_config`, which should survive transaction pooling, and serverless needs pooling to avoid exhausting connections. Untested. Test it on a temporary Neon branch before changing the runbook; psycopg prepared statements are the likely risk.
 
 ## Cursor Collaboration Setup

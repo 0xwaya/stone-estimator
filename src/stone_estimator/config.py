@@ -1,5 +1,6 @@
 """Application settings, loaded from environment variables and an optional .env file."""
 
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -56,6 +57,17 @@ class Settings(BaseSettings):
     # overwrites the header, because a client can send any value otherwise.
     client_ip_header: str | None = None
     # TODO: LLM provider settings and storage bucket once those layers exist.
+
+    @property
+    def database_config_required(self) -> bool:
+        """True where tenant config (price book, branding) must come from the database.
+
+        Production, and any Vercel deployment. There the data directory is whatever was
+        bundled with the app, so reading config from it would quietly serve the wrong
+        book or a book without its private settings. Elsewhere, a tenant with no
+        database rows reads its files.
+        """
+        return self.environment == "production" or bool(os.environ.get("VERCEL"))
 
     @field_validator("migration_database_url", "api_key", "client_ip_header", mode="before")
     @classmethod
