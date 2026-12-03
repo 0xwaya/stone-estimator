@@ -6,7 +6,7 @@ Stack: Python 3.12+ / FastAPI on `main`. The Next.js direction was dropped on No
 
 ## Update (Dec 3, 2026): privacy
 
-No privacy policy existed. [docs/privacy-policy.md](docs/privacy-policy.md) is a draft with `[[placeholders]]`, and [docs/privacy-review.md](docs/privacy-review.md) lists what the code handles and the gaps (no erase or export path, no retention rule, duplicate customer rows, subprocessors and log retention to confirm, breach procedure, no `/privacy` page). Counsel review is needed before publishing. Intake and AI are left out of the policy until the PII scrub exists.
+No privacy policy existed. It is now a public page at `/privacy` (operator: Waya Labs, `STONE_ESTIMATOR_OPERATOR_NAME`), linked in every page footer. **Edward:** set `STONE_ESTIMATOR_PRIVACY_CONTACT` on Vercel to a monitored mailbox, and have counsel review the text. [docs/privacy-review.md](docs/privacy-review.md) lists what the code handles and the remaining gaps (no erase or export path, no retention rule, duplicate customer rows, subprocessor and log retention to confirm, breach procedure). Intake and AI are left out of the policy until the PII scrub exists.
 
 ## Update (Dec 2, 2026): tenant config in Neon
 

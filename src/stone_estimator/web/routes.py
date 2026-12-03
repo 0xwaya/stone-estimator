@@ -79,6 +79,19 @@ def home(request: Request, settings: SettingsDep):
     return _page(request, "home.html", {"app_name": settings.app_name})
 
 
+@router.get("/privacy")
+def privacy(request: Request, settings: SettingsDep):
+    return _page(
+        request,
+        "privacy.html",
+        {
+            "app_name": settings.app_name,
+            "operator_name": settings.operator_name,
+            "privacy_contact": settings.privacy_contact,
+        },
+    )
+
+
 @router.api_route("/estimate", methods=["GET", "POST"])
 async def estimate(request: Request, settings: SettingsDep):
     pricing = request.method == "POST"

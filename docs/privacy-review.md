@@ -1,11 +1,11 @@
 # Privacy review (Dec 3, 2026)
 
-Scope: what the repo does with personal data today, what the draft policy in [privacy-policy.md](privacy-policy.md) can truthfully say, and what is missing. This is an engineering review, not legal advice. Edward should have the final policy and the tenant terms reviewed by counsel before publishing.
+Scope: what the repo does with personal data today, what the policy page (`src/stone_estimator/web/templates/privacy.html`, served at `/privacy`) can truthfully say, and what is missing. This is an engineering review, not legal advice. Edward should have the final policy and the tenant terms reviewed by counsel before publishing.
 
 ## Starting point
 
 - No privacy policy existed in the repo or its docs, and the web app has no `/privacy` page.
-- `HANDOFF.md` and `docs/production-plan.md` plan an intake PII scrub (`src/stone_estimator/privacy.py`). That module does not exist yet, and `parse_intake` is a stub with no intake route. The draft policy therefore says nothing about AI processing; add it when intake ships.
+- `HANDOFF.md` and `docs/production-plan.md` plan an intake PII scrub (`src/stone_estimator/privacy.py`). That module does not exist yet, and `parse_intake` is a stub with no intake route. The policy therefore says nothing about AI processing; add it before intake ships.
 
 ## What the code handles
 
@@ -34,9 +34,9 @@ Roles: the fabricator ("tenant") decides why and how its customers' data is used
 6. **Backups.** Neon history is 6 hours on the Free plan and no snapshot schedule is set (see `STATUS.md`). Deleted data would also sit in any backup you add; the policy states a backup window as a placeholder.
 7. **Intake and AI.** When intake ships: the scrub must run before any model call, contact fields never go to the model, the model vendor must be listed as a subprocessor, and the provider must not train on the text. Update the policy first.
 8. **Breach response.** No incident procedure is written. Add one (who is told, how quickly) to the runbook.
-9. **Policy visibility.** After counsel review, serve the policy at `/privacy`, link it from the footer of `base.html` and from the estimate form, and put the same link in the tenant terms. Not done here, because the draft has open placeholders.
+9. **Policy visibility.** Done: `/privacy` is public, linked from every page's footer. Still to do: link it from the tenant terms, and set `STONE_ESTIMATOR_PRIVACY_CONTACT` on Vercel (Edward). Without it the Contact section has no mailbox.
 10. **Contact data in the quote PDF.** Approved PDFs carry the customer's email and phone. That is the intended output, but tenants should know the file is theirs to protect once downloaded.
 
-## Placeholders to fill before publishing
+## Decisions to confirm (Edward)
 
-Legal entity name and address, privacy contact email, governing jurisdiction, retention periods, backup window, region of the database, and the final subprocessor list. They are marked `[[like this]]` in the draft.
+The policy states no retention number, backup window, region or governing law, because none was decided. Waya Labs is the operator name (`STONE_ESTIMATOR_OPERATOR_NAME`); if the legal entity has a longer name or a postal address, change the setting and add the address. Have counsel review the text before launch.
