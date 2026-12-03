@@ -94,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             book = read_pricebook_file(folder, tenant_id)
         if args.only in ("all", "branding"):
             kit = collect_brand_kit(folder)
-            validate_brand_kit(kit)
+            validate_brand_kit(kit, folder)
     except TenantConfigError as exc:
         print(f"import failed: {exc}", file=sys.stderr)
         return 1
