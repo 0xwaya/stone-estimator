@@ -17,7 +17,10 @@ def test_privacy_page_names_the_operator_and_is_linked_from_every_page() -> None
     client = _client()
     page = client.get("/privacy")
     assert page.status_code == 200
-    assert "Waya Labs" in page.text
+    assert "Wayalabs LLC" in page.text
+    assert "Cincinnati, Ohio" in page.text
+    assert "laws of the State of Ohio" in page.text
+    assert "Waya Labs" not in page.text
     assert "Privacy policy" in page.text
     assert "cookies" in page.text
     for path in ("/", "/estimate", "/privacy"):

@@ -41,9 +41,12 @@
 
     <h2>Contact</h2>
     {% if privacy_contact %}
-    <p>{{ operator_name }}, <a href="mailto:{{ privacy_contact }}">{{ privacy_contact }}</a>.</p>
+    <p>{{ operator_name }}, Cincinnati, Ohio. <a href="mailto:{{ privacy_contact }}">{{ privacy_contact }}</a></p>
     {% else %}
-    <p>Ask the shop that sent you a quote, or contact {{ operator_name }}.</p>
+    <p>{{ operator_name }}, Cincinnati, Ohio. You can also ask the shop that sent you a quote.</p>
     {% endif %}
+
+    <h2>Governing law</h2>
+    <p>This policy is governed by the laws of the State of Ohio.</p>
   </section>
 {% endblock %}

@@ -39,4 +39,4 @@ Roles: the fabricator ("tenant") decides why and how its customers' data is used
 
 ## Decisions to confirm (Edward)
 
-The policy states no retention number, backup window, region or governing law, because none was decided. Waya Labs is the operator name (`STONE_ESTIMATOR_OPERATOR_NAME`); if the legal entity has a longer name or a postal address, change the setting and add the address. Have counsel review the text before launch.
+The policy states no retention number, backup window or region, because none was decided. The operator is Wayalabs LLC, Cincinnati, Ohio (`STONE_ESTIMATOR_OPERATOR_NAME`), and Ohio law governs. There is no street address yet; add one to the Contact section when there is. Have counsel review the text before launch.

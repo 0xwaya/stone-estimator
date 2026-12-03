@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     app_name: str = "Stone Estimator"
     # Shown on the privacy page. Set STONE_ESTIMATOR_PRIVACY_CONTACT to a monitored mailbox.
-    operator_name: str = "Waya Labs"
+    operator_name: str = "Wayalabs LLC"
     privacy_contact: str | None = None
     environment: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
