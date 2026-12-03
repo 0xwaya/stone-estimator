@@ -19,6 +19,16 @@ class MaterialCategory(StrEnum):
     OTHER = "other"
 
 
+class JobType(StrEnum):
+    """The trade a job belongs to. Used to track and filter work; pricing is unchanged."""
+
+    COUNTERTOPS = "countertops"
+    BATHROOM = "bathroom"
+    FLOORING = "flooring"
+    GENERAL_REMODEL = "general_remodel"
+    HOUSE_MODIFICATION = "house_modification"
+
+
 class PricingMode(StrEnum):
     RATE = "rate"  # price per sq ft chosen within the tenant's band for the material
     COST_PLUS = "cost_plus"  # slab cost + tenant markup + per-sq-ft labor, with a profit floor
@@ -109,6 +119,10 @@ class QuoteRequest(BaseModel):
     customer: Customer
     project_name: str
     project_address: str
+    job_type: JobType = Field(
+        default=JobType.COUNTERTOPS,
+        description="Trade this job belongs to; saved quotes can be listed by it",
+    )
     project_state: str | None = Field(
         default=None,
         pattern=r"^[A-Z]{2}$",

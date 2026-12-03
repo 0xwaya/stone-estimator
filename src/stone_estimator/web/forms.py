@@ -24,6 +24,7 @@ from stone_estimator.pipeline.models import (
     CustomerRelationship,
     CustomerType,
     EstimateStage,
+    JobType,
     MaterialCategory,
     QuoteRequest,
 )
@@ -185,6 +186,7 @@ def _base_values(raw: Mapping[str, object], settings: Settings) -> dict[str, str
             _text(raw, "customer_relationship") or CustomerRelationship.REPEAT.value
         ),
         "customer_name": _text(raw, "customer_name"),
+        "job_type": _text(raw, "job_type") or JobType.COUNTERTOPS.value,
         "project_name": _text(raw, "project_name"),
         "project_address": _text(raw, "project_address"),
         "project_state": _text(raw, "project_state").upper(),
@@ -440,6 +442,7 @@ def prepare_form(
         _limited(values[key], label, errors)
     _choice(values["material_category"], {item.value for item in _MATERIALS}, "material", errors)
     _choice(values["thickness"], set(_THICKNESS), "thickness", errors)
+    _choice(values["job_type"], {item.value for item in JobType}, "job type", errors)
     _choice(
         values["customer_type"],
         {item.value for item in CustomerType},
@@ -507,6 +510,7 @@ def _with_request(state: FormState, parsed: list[dict]) -> FormState:
     data: dict = {
         "tenant_id": values["tenant_id"],
         "customer": {"name": values["customer_name"] or PLACEHOLDER_NAME},
+        "job_type": values["job_type"],
         "project_name": values["project_name"] or PLACEHOLDER_PROJECT,
         "project_address": values["project_address"] or PLACEHOLDER_ADDRESS,
         "material_category": values["material_category"],
@@ -530,6 +534,7 @@ def _with_request(state: FormState, parsed: list[dict]) -> FormState:
     include = {
         "tenant_id",
         "customer",
+        "job_type",
         "project_name",
         "project_address",
         "project_state",
