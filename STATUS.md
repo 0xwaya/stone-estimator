@@ -8,6 +8,10 @@ Stack: Python 3.12+ / FastAPI on `main`. The Next.js direction was dropped on No
 
 `quotes.job_type` (countertops, bathroom, flooring, general_remodel, house_modification) tracks work across trades. Migration `f3c8a1d27b90` adds the column with a check constraint and default `countertops` (existing rows backfill), plus an index on `(tenant_id, job_type)`. Not yet run against Neon: run `alembic upgrade head` with the owner URL after merge. The estimate form has a selector, quotes carry it, and `GET /v1/quotes?job_type=` filters. There is no jobs table and no quote-list page yet. Pricing is unchanged: every job type still prices from the countertop price book.
 
+## Update (Dec 3, 2026): privacy
+
+No privacy policy existed. It is now a public page at `/privacy` (operator: Wayalabs LLC, `STONE_ESTIMATOR_OPERATOR_NAME`), linked in every page footer. **Edward:** set `STONE_ESTIMATOR_PRIVACY_CONTACT` on Vercel to a monitored mailbox, and have counsel review the text. [docs/privacy-review.md](docs/privacy-review.md) lists what the code handles and the remaining gaps (no erase or export path, no retention rule, duplicate customer rows, subprocessor and log retention to confirm, breach procedure). Intake and AI are left out of the policy until the PII scrub exists.
+
 ## Update (Dec 2, 2026): tenant config in Neon
 
 Branch `cursor/tenant-config-neon-23fc` (PR for Edward to merge; not on `main`):

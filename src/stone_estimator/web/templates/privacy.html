@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Privacy policy - {{ app_name }}{% endblock %}
+{% block content %}
+  <section class="wrap note-block">
+    <h1>Privacy policy</h1>
+    <p>Effective December 3, 2026.</p>
+    <p>{{ operator_name }} ("we", "us") runs {{ app_name }}, software that stone fabricators ("shops") use to price countertop jobs and issue quotes. This page explains what personal information the service handles and why.</p>
+
+    <h2>Two kinds of people</h2>
+    <p><strong>Visitors</strong> use the public estimate page without signing in. <strong>Shops' customers</strong> are people a shop prices a job for; the shop enters their details. Shops are separate businesses. For their customers' information the shop decides what is collected and why, and we process it on the shop's behalf. If you are a shop's customer and want to see, correct, or delete your information, ask the shop first. We will help the shop act on it.</p>
+
+    <h2>What we handle</h2>
+    <p><strong>Visitors.</strong> The public estimate takes a material, a size, and a project state. We do not ask who you are, do not set cookies, and do not use analytics or advertising trackers. We do not save what you enter. To limit abuse we count requests per network address in memory over about a minute; that count is never written to storage. Our hosting provider keeps its own standard request logs, which include network addresses.</p>
+    <p><strong>Shops' customers.</strong> When a shop saves a quote it may enter your name, company, email, phone, billing address, and the project's name and address, along with the job's pieces, materials, and prices. The quote stays in the shop's account. When the shop approves it, the shop can produce a PDF that includes your contact details.</p>
+    <p><strong>Shop users.</strong> Shops use a secret key to reach the service. We store only a one-way hash and a short prefix of each key, never the key itself.</p>
+    <p>We do not sell personal information and we do not use it for advertising or to train models.</p>
+
+    <h2>Why we use it</h2>
+    <p>To price and save quotes, produce approved quote documents, keep each shop's data separate from every other shop's, protect the service from abuse, and fix faults.</p>
+
+    <h2>Who can see it</h2>
+    <p>Only the shop that entered it, through its own key. Each shop's records are isolated in the database, and the application connects with a role that cannot read other shops' rows. Our operators reach data only as needed to run and secure the service.</p>
+
+    <h2>Service providers</h2>
+    <p>We use Vercel to host the application, which keeps standard request logs including network addresses, and Neon to host the database. We will list any further provider here before it handles personal information, including a payment processor if card payments are added and an AI model provider if free-text intake is added.</p>
+
+    <h2>How long we keep it</h2>
+    <p>Quotes and the customer details inside them are kept while the shop's account is active, and afterward only as long as needed for records and disputes, unless the shop deletes them earlier or the law requires us to keep a record. Deleted data can remain in database backups until the backups expire.</p>
+
+    <h2>Your choices and rights</h2>
+    <p>Depending on where you live you may have the right to access, correct, delete, or export your information, or to object to its use. If your information is in a shop's account, we will pass your request to the shop or act on its instruction. We answer without undue delay and within the time the law requires.</p>
+
+    <h2>Security</h2>
+    <p>The site uses HTTPS. Access is separated by shop and by key, and keys are stored hashed. No system is perfectly secure. If a breach affects personal information we will tell the affected shops without undue delay so they can meet their own duties.</p>
+
+    <h2>Children</h2>
+    <p>The service is for businesses and is not directed to children.</p>
+
+    <h2>Changes</h2>
+    <p>We will post changes on this page and update the effective date. For material changes we will tell shops directly.</p>
+
+    <h2>Contact</h2>
+    {% if privacy_contact %}
+    <p>{{ operator_name }}, Cincinnati, Ohio. <a href="mailto:{{ privacy_contact }}">{{ privacy_contact }}</a></p>
+    {% else %}
+    <p>{{ operator_name }}, Cincinnati, Ohio. You can also ask the shop that sent you a quote.</p>
+    {% endif %}
+
+    <h2>Governing law</h2>
+    <p>This policy is governed by the laws of the State of Ohio.</p>
+  </section>
+{% endblock %}
