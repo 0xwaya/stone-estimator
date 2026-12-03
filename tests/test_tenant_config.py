@@ -1,5 +1,6 @@
 """Tenant config in the database: import, load, isolation, and no fallback in production."""
 
+import logging
 import shutil
 from io import BytesIO
 from pathlib import Path
@@ -369,3 +370,85 @@ def test_another_tenant_cannot_use_or_see_this_tenants_config(served) -> None:
     mismatch = client.post("/v1/quotes", json=_body(TENANT), headers=other)
     assert mismatch.status_code == 403
     assert client.get("/v1/quotes/1/pdf", headers=other).status_code == 404
+
+
+def _set_brand_field(root: Path, field: str, value: str) -> None:
+    path = root / "tenants" / TENANT / "branding.yaml"
+    data = yaml.safe_load(path.read_text())
+    data[field] = value
+    path.write_text(yaml.safe_dump(data))
+
+
+@pytest.mark.parametrize("field", ["logo_path", "heading_font_file", "body_bold_font_file"])
+def test_absolute_path_outside_brand_is_refused_even_though_the_file_exists(
+    tmp_path: Path, db: str, capsys: pytest.CaptureFixture[str], field: str
+) -> None:
+    root = make_kit(tmp_path / "private")
+    outside = tmp_path / "elsewhere" / "Outside.ttf"
+    outside.parent.mkdir()
+    shutil.copy(FONT_DIR / "Vera.ttf", outside)
+    _set_brand_field(root, field, str(outside))
+    assert run_import(root) == 1
+    err = capsys.readouterr().err
+    assert f"{field} {str(outside)!r}" in err
+    assert "outside the brand folder" in err
+    factory = make_session_factory(make_engine(db))
+    with open_tenant_session(factory, TENANT) as session:
+        assert session.scalars(select(TenantBrandFileRow)).first() is None
+
+
+def test_dot_dot_traversal_is_refused(tmp_path: Path, db: str, capsys) -> None:
+    root = make_kit(tmp_path / "private")
+    shutil.copy(FONT_DIR / "Vera.ttf", root / "tenants" / TENANT / "Loose.ttf")
+    _set_brand_field(root, "body_font_file", "../Loose.ttf")
+    assert run_import(root, "--dry-run") == 1
+    err = capsys.readouterr().err
+    assert "body_font_file '../Loose.ttf'" in err
+    assert "outside the brand folder" in err
+
+
+def test_absolute_path_inside_brand_is_refused_as_unreadable_in_production(
+    tmp_path: Path, db: str, capsys
+) -> None:
+    root = make_kit(tmp_path / "private")
+    inside = root / "tenants" / TENANT / "brand" / "logo.png"
+    _set_brand_field(root, "logo_path", str(inside))
+    assert run_import(root) == 1
+    assert "absolute path, which production cannot read" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("logo", ["logo.png", "brand/logo.png"])
+def test_relative_in_brand_path_is_accepted(tmp_path: Path, db: str, logo: str) -> None:
+    root = make_kit(tmp_path / "private")
+    _set_brand_field(root, "logo_path", logo)
+    assert run_import(root, "--dry-run") == 0
+    assert run_import(root) == 0
+
+
+def test_dry_run_reports_an_outside_path(tmp_path: Path, capsys) -> None:
+    root = make_kit(tmp_path / "private")
+    outside = tmp_path / "logo-elsewhere.png"
+    shutil.copy(root / "tenants" / TENANT / "brand" / "logo.png", outside)
+    _set_brand_field(root, "logo_path", str(outside))
+    assert run_import(root, "--dry-run") == 1
+    captured = capsys.readouterr()
+    assert "import failed" in captured.err
+    assert "dry run" not in captured.out
+
+
+def test_production_logs_an_error_when_a_referenced_asset_is_missing(
+    tmp_path: Path, db: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = make_kit(tmp_path / "private")
+    assert run_import(root) == 0
+    factory = make_session_factory(make_engine(db))
+    with open_tenant_session(factory, TENANT) as session:
+        row = session.scalars(
+            select(TenantBrandFileRow).where(TenantBrandFileRow.path == "brand/logo.png")
+        ).one()
+        session.delete(row)
+    logging.getLogger("stone_estimator.tenant_config").disabled = False  # alembic's fileConfig
+    with caplog.at_level("ERROR"), tenant_brand(get_settings(), TENANT):
+        pass
+    assert "missing referenced assets" in caplog.text
+    assert "logo_path 'logo.png'" in caplog.text

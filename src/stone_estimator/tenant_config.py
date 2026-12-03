@@ -188,6 +188,13 @@ def tenant_brand(
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
+        missing = brand_asset_problems(profile, root)
+        if missing:
+            logger.error(
+                "brand kit for tenant %r is missing referenced assets: %s",
+                tenant_id,
+                "; ".join(missing),
+            )
         yield profile, root
 
 
@@ -241,14 +248,50 @@ def collect_brand_kit(folder: Path) -> BrandKit:
     return BrandKit(files=files, skipped=skipped)
 
 
-def validate_brand_kit(kit: BrandKit) -> BrandProfile:
-    """Parse the profile and prove its logo and fonts resolve to files that load."""
+_ASSET_FIELDS = ("logo_path", "heading_font_file", "body_font_file", "body_bold_font_file")
+
+
+def brand_path_problems(profile: BrandProfile, folder: Path) -> list[str]:
+    """Logo and font paths that don't name a file inside ``<folder>/brand``.
+
+    The renderer accepts absolute paths and the importer stores only files collected from
+    ``brand/``, so an outside path would pass here and then vanish in production.
+    """
+    brand_root = (folder / BRAND_FOLDER).resolve()
+    problems: list[str] = []
+    for name in _ASSET_FIELDS:
+        value = getattr(profile, name)
+        if not value:
+            continue
+        raw = Path(value)
+        if raw.is_absolute() or ".." in raw.parts:
+            resolved = (raw if raw.is_absolute() else brand_root / raw).resolve()
+            if not resolved.is_relative_to(brand_root):
+                problems.append(
+                    f"{name} {value!r} resolves to {resolved}, outside the brand folder "
+                    f"{brand_root}; copy the file into brand/ and name it relative to brand/"
+                )
+            elif raw.is_absolute():
+                problems.append(
+                    f"{name} {value!r} is an absolute path, which production cannot read; "
+                    "name the file relative to brand/"
+                )
+            else:
+                problems.append(f"{name} {value!r} contains '..'; name it relative to brand/")
+    return problems
+
+
+def validate_brand_kit(kit: BrandKit, folder: Path) -> BrandProfile:
+    """Parse the profile and prove its logo and fonts are in ``brand/`` and load."""
     try:
         profile = BrandProfile.model_validate(
             yaml.safe_load(kit.files[BRANDING_FILE].decode("utf-8"))
         )
     except (ValidationError, yaml.YAMLError, UnicodeDecodeError) as exc:
         raise TenantConfigError(f"{BRANDING_FILE} is not a valid brand profile: {exc}") from exc
+    outside = brand_path_problems(profile, folder)
+    if outside:
+        raise TenantConfigError("; ".join(outside))
     with tempfile.TemporaryDirectory(prefix="brand-check-") as tmp:
         root = Path(tmp)
         for path, content in kit.files.items():
