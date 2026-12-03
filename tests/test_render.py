@@ -13,6 +13,7 @@ from stone_estimator.pipeline.render import (
     _explicit_font_file,
     _font_file,
     _label_hex,
+    _register_font_file,
     _tagline_size,
     display_website,
     load_brand_profile,
@@ -171,6 +172,24 @@ def test_example_brand_falls_back_without_fonts_and_draws_a_logo(
     assert "Example Countertops LLC" not in text
     assert "PAYMENT OPTIONS" in text
     assert b"Helvetica-BoldOblique" not in pdf
+
+
+def test_font_registration_follows_the_file_bytes(tmp_path: Path) -> None:
+    regular = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    bold = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    if not regular.is_file() or not bold.is_file():
+        pytest.skip("DejaVu fonts are not installed")
+    first = tmp_path / "a" / "Body-Regular.ttf"
+    second = tmp_path / "b" / "Body-Regular.ttf"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first.write_bytes(regular.read_bytes())
+    second.write_bytes(bold.read_bytes())
+    first_key = _register_font_file(first)
+    second_key = _register_font_file(second)
+    assert first_key and second_key
+    assert first_key != second_key
+    assert _register_font_file(first) == first_key
 
 
 def test_name_match_skips_variable_fonts_and_prefers_exact_files(tmp_path: Path) -> None:

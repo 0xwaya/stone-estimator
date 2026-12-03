@@ -9,6 +9,7 @@ three party columns, project scope, a pricing table, a payment box, terms, and a
 footer band. A long quote may continue onto a second page; the footer repeats.
 """
 
+import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -190,9 +191,20 @@ def _italic_sibling(regular: Path | None) -> Path | None:
 
 
 def _register_font_file(path: Path | None) -> str | None:
-    if path is None:
+    """Register a face under a name that includes its contents.
+
+    The same filename can be replaced, or used by two tenants with different
+    bytes. ReportLab keeps a process-wide registry, so the key has to change
+    when the bytes change.
+    """
+    if path is None or not path.is_file():
         return None
-    key = "brand-" + (_normalize_font_name(path.name)[:48] or "face")
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
+    stem = _normalize_font_name(path.name)[:32] or "face"
+    key = f"brand-{stem}-{digest}"
     try:
         if key not in pdfmetrics.getRegisteredFontNames():
             pdfmetrics.registerFont(TTFont(key, str(path)))
