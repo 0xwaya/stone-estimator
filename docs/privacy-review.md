@@ -13,9 +13,10 @@ Scope: what the repo does with personal data today, what the policy page (`src/s
 |---|---|---|
 | Customer name, company, email, phone | `customers` table (one new row per saved quote) | The tenant, through its API key |
 | Billing address, project name and address, pieces, prices | `quotes.snapshot` JSON (a full copy of the customer is inside it) | The tenant |
-| Same contact details | The quote PDF, once the quote is approved | The tenant and whoever the shop sends it to |
+| Customer contact details | The quote PDF, including draft PDFs available before approval | The tenant and whoever the shop sends it to |
 | API keys | `api_keys`: sha256 and a short prefix only | The tenant's operators |
-| Tenant config (price book, brand kit) | `tenant_pricebooks`, `tenant_brand_files`, `supplier_catalogs` | The tenant. Business data, not personal data |
+| Brand-profile details that may identify an individual (legal name, contact email, phone, address) | `tenant_brand_files`; contact details are also rendered in PDFs | The tenant and whoever the shop sends a PDF to |
+| Other tenant config (price book, brand assets, supplier catalogs) | `tenant_pricebooks`, `tenant_brand_files`, `supplier_catalogs` | The tenant |
 | Anonymous estimate inputs | Not stored. `/v1/estimate/check` and `/estimate` write nothing | Nobody |
 | Client IP for rate limiting | In process memory only, a sliding window, never written | Nobody |
 | Operational logs | Quote approval log line holds quote id, tenant id and key id. No names, contact details or request bodies | Operators |
@@ -35,7 +36,7 @@ Roles: the fabricator ("tenant") decides why and how its customers' data is used
 7. **Intake and AI.** When intake ships: the scrub must run before any model call, contact fields never go to the model, the model vendor must be listed as a subprocessor, and the provider must not train on the text. Update the policy first.
 8. **Breach response.** No incident procedure is written. Add one (who is told, how quickly) to the runbook.
 9. **Policy visibility.** Done: `/privacy` is public, linked from every page's footer. Still to do: link it from the tenant terms, and set `STONE_ESTIMATOR_PRIVACY_CONTACT` on Vercel (Edward). Without it the Contact section has no mailbox.
-10. **Contact data in the quote PDF.** Approved PDFs carry the customer's email and phone. That is the intended output, but tenants should know the file is theirs to protect once downloaded.
+10. **Contact data in quote PDFs.** Draft and approved PDFs carry the customer's contact details; PDFs can also include contact details from the tenant's brand profile. That is the intended output, but tenants should know the file is theirs to protect once downloaded.
 
 ## Decisions to confirm (Edward)
 
