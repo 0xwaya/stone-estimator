@@ -4,6 +4,10 @@ Coordination board for agents working from [HANDOFF.md](HANDOFF.md). Claim a row
 
 Stack: Python 3.12+ / FastAPI on `main`. The Next.js direction was dropped on Nov 17, 2026. The shop pages are live at https://stone-estimator.vercel.app (deployed from `main`). Production Postgres is Neon (project "Stone estimator", database `stone_estimator`, one `production` branch). It was checked read-only on Dec 1, 2026; see the Dec 1 update below. Whether the Vercel app is pointed at it has not been checked.
 
+## Update (Dec 3, 2026): privacy
+
+No privacy policy existed. [docs/privacy-policy.md](docs/privacy-policy.md) is a draft with `[[placeholders]]`, and [docs/privacy-review.md](docs/privacy-review.md) lists what the code handles and the gaps (no erase or export path, no retention rule, duplicate customer rows, subprocessors and log retention to confirm, breach procedure, no `/privacy` page). Counsel review is needed before publishing. Intake and AI are left out of the policy until the PII scrub exists.
+
 ## Update (Dec 2, 2026): tenant config in Neon
 
 Branch `cursor/tenant-config-neon-23fc` (PR for Edward to merge; not on `main`):
