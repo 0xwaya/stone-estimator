@@ -110,11 +110,11 @@ def import_tenant_config(data_dir: Path, tenant_id: str, session: Session) -> Co
     else:
         removed += _delete_branding(session, tenant_id)
 
-    asset_count, asset_failed, files = _read_assets(root / "brand")
+    asset_count, asset_failed, files, keep = _read_assets(root / "brand")
     failed += asset_failed
     for name, content in files.items():
         _upsert_asset(session, tenant_id, name, content)
-    removed += _delete_missing_assets(session, tenant_id, set(files))
+    removed += _delete_missing_assets(session, tenant_id, keep)
     session.flush()
     invalidate_config_cache(tenant_id)
     return ConfigImportResult(
@@ -199,11 +199,16 @@ def _branding_payload(path: Path) -> dict:
     return profile.model_dump(mode="json")
 
 
-def _read_assets(folder: Path) -> tuple[int, int, dict[str, bytes]]:
-    """Return (count, failed, name -> bytes). Names are relative to ``brand/``."""
+def _read_assets(folder: Path) -> tuple[int, int, dict[str, bytes], set[str]]:
+    """Return (count, failed, name -> bytes, names to keep).
+
+    A file that exists but cannot be read stays in the keep set so a transient
+    error does not delete the copy already stored for that name.
+    """
     if not folder.is_dir():
-        return 0, 0, {}
+        return 0, 0, {}, set()
     present: dict[str, bytes] = {}
+    keep: set[str] = set()
     failed = 0
     root = folder.resolve()
     for path in sorted(folder.rglob("*")):
@@ -217,11 +222,12 @@ def _read_assets(folder: Path) -> tuple[int, int, dict[str, bytes]]:
         if not rel or ".." in Path(rel).parts or len(rel) > 200:
             failed += 1
             continue
+        keep.add(rel)
         try:
             present[rel] = path.read_bytes()
         except OSError:
             failed += 1
-    return len(present), failed, present
+    return len(present), failed, present, keep
 
 
 def _upsert_pricebook(session: Session, tenant_id: str, payload: dict) -> None:

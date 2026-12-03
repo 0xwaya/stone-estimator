@@ -280,6 +280,40 @@ def test_import_of_an_empty_directory_fails(
     get_settings.cache_clear()
 
 
+def test_unreadable_asset_keeps_the_stored_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _database(tmp_path, monkeypatch)
+    private = _stage_private(tmp_path)
+    engine = make_engine(get_settings().database_url)
+    factory = make_session_factory(engine)
+    try:
+        with open_tenant_session(factory, TENANT) as session:
+            imported = import_tenant_config(private, TENANT, session)
+        original = brand_files_from_store(TENANT)
+        assert original is not None and b"PNG" in original["mark.png"]
+        read_bytes = Path.read_bytes
+
+        def unreadable(self: Path) -> bytes:
+            if self.name == "mark.png":
+                raise OSError("transient read")
+            return read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", unreadable)
+        with open_tenant_session(factory, TENANT) as session:
+            again = import_tenant_config(private, TENANT, session)
+    finally:
+        engine.dispose()
+    assert imported.asset_count >= 1
+    assert again.failed >= 1
+    assert again.removed == 0
+    kept = brand_files_from_store(TENANT)
+    assert kept is not None
+    assert kept["mark.png"] == original["mark.png"]
+    dispose_engine()
+    get_settings.cache_clear()
+
+
 def test_import_is_idempotent_and_scoped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _database(tmp_path, monkeypatch)
     private = _stage_private(tmp_path)
