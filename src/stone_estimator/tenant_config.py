@@ -188,7 +188,7 @@ def tenant_brand(
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
-        missing = brand_asset_problems(profile, root)
+        missing = brand_path_problems(profile, root) + brand_asset_problems(profile, root)
         if missing:
             logger.error(
                 "brand kit for tenant %r is missing referenced assets: %s",
@@ -265,7 +265,11 @@ def brand_path_problems(profile: BrandProfile, folder: Path) -> list[str]:
             continue
         raw = Path(value)
         if raw.is_absolute() or ".." in raw.parts:
-            resolved = (raw if raw.is_absolute() else brand_root / raw).resolve()
+            try:
+                resolved = (raw if raw.is_absolute() else brand_root / raw).resolve()
+            except (ValueError, OSError, RuntimeError) as exc:
+                problems.append(f"{name} {value!r} is not a usable path: {exc}")
+                continue
             if not resolved.is_relative_to(brand_root):
                 problems.append(
                     f"{name} {value!r} resolves to {resolved}, outside the brand folder "

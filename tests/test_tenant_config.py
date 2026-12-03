@@ -452,3 +452,32 @@ def test_production_logs_an_error_when_a_referenced_asset_is_missing(
         pass
     assert "missing referenced assets" in caplog.text
     assert "logo_path 'logo.png'" in caplog.text
+
+
+def test_nul_in_asset_path_is_reported_not_raised(tmp_path: Path, capsys) -> None:
+    root = make_kit(tmp_path / "private")
+    _set_brand_field(root, "logo_path", "/tmp/bad\x00logo.png")
+    assert run_import(root, "--dry-run") == 1
+    assert "logo_path" in capsys.readouterr().err
+
+
+def test_production_logs_a_legacy_absolute_path_that_exists_on_the_host(
+    tmp_path: Path, db: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = make_kit(tmp_path / "private")
+    assert run_import(root) == 0
+    outside = tmp_path / "logo-elsewhere.png"
+    shutil.copy(root / "tenants" / TENANT / "brand" / "logo.png", outside)
+    factory = make_session_factory(make_engine(db))
+    with open_tenant_session(factory, TENANT) as session:
+        row = session.scalars(
+            select(TenantBrandFileRow).where(TenantBrandFileRow.path == "branding.yaml")
+        ).one()
+        data = yaml.safe_load(bytes(row.content))
+        data["logo_path"] = str(outside)
+        row.content = yaml.safe_dump(data).encode()
+    logging.getLogger("stone_estimator.tenant_config").disabled = False
+    with caplog.at_level("ERROR"), tenant_brand(get_settings(), TENANT):
+        pass
+    assert "missing referenced assets" in caplog.text
+    assert "outside the brand folder" in caplog.text
