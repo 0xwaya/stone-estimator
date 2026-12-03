@@ -4,6 +4,10 @@ Coordination board for agents working from [HANDOFF.md](HANDOFF.md). Claim a row
 
 Stack: Python 3.12+ / FastAPI on `main`. The Next.js direction was dropped on Nov 17, 2026. The shop pages are live at https://stone-estimator.vercel.app (deployed from `main`). Production Postgres is Neon (project "Stone estimator", database `stone_estimator`, one `production` branch). It was checked read-only on Dec 1, 2026; see the Dec 1 update below. Whether the Vercel app is pointed at it has not been checked.
 
+## Update (Dec 3, 2026): job type
+
+`quotes.job_type` (countertops, bathroom, flooring, general_remodel, house_modification) tracks work across trades. Migration `f3c8a1d27b90` adds the column with a check constraint and default `countertops` (existing rows backfill), plus an index on `(tenant_id, job_type)`. Not yet run against Neon: run `alembic upgrade head` with the owner URL after merge. The estimate form has a selector, quotes carry it, and `GET /v1/quotes?job_type=` filters. There is no jobs table and no quote-list page yet. Pricing is unchanged: every job type still prices from the countertop price book.
+
 ## Update (Dec 2, 2026): tenant config in Neon
 
 Branch `cursor/tenant-config-neon-23fc` (PR for Edward to merge; not on `main`):

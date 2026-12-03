@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from stone_estimator.db.models import ApiKeyRow, CustomerRow, QuoteRow, Tenant
-from stone_estimator.pipeline.models import Customer, Quote
+from stone_estimator.pipeline.models import Customer, JobType, Quote
 
 
 class NotFound(LookupError):
@@ -78,6 +78,7 @@ class TenantRepository:
             customer_id=customer_id,
             quote_number=quote.quote_number,
             status="approved" if quote.approved else "draft",
+            job_type=quote.request.job_type.value,
             total_cents=quote.total_cents,
             price_list_id=quote.price_list_id,
             snapshot=quote.model_dump(mode="json"),
@@ -94,12 +95,11 @@ class TenantRepository:
             raise NotFound(f"quote {quote_id}")
         return row
 
-    def list_quotes(self) -> list[QuoteRow]:
-        return list(
-            self.session.scalars(
-                select(QuoteRow).where(QuoteRow.tenant_id == self.tenant_id).order_by(QuoteRow.id)
-            )
-        )
+    def list_quotes(self, job_type: JobType | None = None) -> list[QuoteRow]:
+        query = select(QuoteRow).where(QuoteRow.tenant_id == self.tenant_id)
+        if job_type is not None:
+            query = query.where(QuoteRow.job_type == job_type.value)
+        return list(self.session.scalars(query.order_by(QuoteRow.id)))
 
     def get_api_key(self, key_id: int) -> ApiKeyRow:
         row = self.session.scalar(
