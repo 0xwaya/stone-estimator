@@ -653,6 +653,21 @@ def test_import_as_app_role_then_production_reads_only_the_database(
         get_settings.cache_clear()
 
 
+def test_job_type_defaults_and_is_constrained_on_postgres(pg: Postgres, seed: Seed) -> None:
+    del seed
+    with pg.admin.begin() as conn:
+        types = conn.execute(text("SELECT DISTINCT job_type FROM quotes")).scalars().all()
+    assert types == ["countertops"]
+    with pytest.raises(IntegrityError), pg.admin.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO quotes (tenant_id, status, job_type, total_cents, snapshot, "
+                "created_at) VALUES ('tenant-a', 'draft', 'roofing', 1, CAST('{}' AS json), "
+                "CURRENT_TIMESTAMP)"
+            )
+        )
+
+
 def test_alembic_downgrade_removes_policies_and_upgrade_restores_them(pg: Postgres) -> None:
     def policies(engine: Engine) -> set[str]:
         with engine.connect() as conn:
