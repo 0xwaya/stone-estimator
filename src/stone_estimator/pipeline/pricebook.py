@@ -100,6 +100,16 @@ def tenant_dir(data_dir: Path, tenant_id: str) -> Path:
 
 
 def load_pricebook(data_dir: Path, tenant_id: str) -> PriceBook:
+    """Load the price book from the database when a row exists, else from YAML.
+
+    A stored book wins over the file, including a ``cost_plus`` block the file
+    does not have. A missing or unreadable database uses the file.
+    """
+    from stone_estimator.stone.config_store import pricebook_from_store
+
+    stored = pricebook_from_store(tenant_id)
+    if isinstance(stored, PriceBook):
+        return stored
     path = tenant_dir(data_dir, tenant_id) / "pricebook.yaml"
     if not path.is_file():
         raise PricingConfigError(f"no price book for tenant {tenant_id!r}")

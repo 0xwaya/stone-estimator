@@ -70,10 +70,23 @@ python -m stone_estimator.keys create --tenant t001 --name "shop laptop"
 
 The estimator reads `supplier_catalogs` for that tenant when the table has rows, and falls back to the YAML directory when it does not. A missing or empty database does not fail the estimate. The step-by-step for production is in [docs/production-plan.md](docs/production-plan.md#catalog-import-runbook).
 
+## Import a tenant price book and branding
+
+The price book, `branding.yaml`, and the `brand/` fonts, logo, and seal can live in Postgres the same way supplier catalogs do. Point `--data-dir` at `STONE_ESTIMATOR_DATA_DIR` (the private directory, not the git checkout). The command prints counts only.
+
+```bash
+alembic upgrade head
+python -m stone_estimator.stone.import_db_config \
+  --tenant t001 \
+  --data-dir "$STONE_ESTIMATOR_DATA_DIR"
+```
+
+Use the same two URLs as the catalog import: `STONE_ESTIMATOR_MIGRATION_DATABASE_URL` for `alembic upgrade head` when the app role cannot create tables, and `STONE_ESTIMATOR_DATABASE_URL` (the app role) for the import. When those tables have a row, the app reads the price book, branding, and brand files from the database. If the database has no row or cannot be read, it uses the files under `STONE_ESTIMATOR_DATA_DIR`. Supplier YAML is not part of this command.
+
 Endpoints:
 
 - `GET /health` (public)
-- `POST /v1/estimate/check`: validates and prices an estimate request without saving it. Without an API key it prices at a sell rate only (cost-plus, `slab_unit_cost_cents`, and `supplier_tax_bps` return 403), returns totals only, and is rate limited per client address (429 with `Retry-After`). With a valid `X-API-Key` for the same tenant it also allows cost-plus and returns `internal_breakdown`; a key for another tenant is 403 and a wrong key is 401. Send `stage` (`preliminary` or `final`; default is preliminary when no drawing or measured takeoff is attached). A preliminary estimate accepts pieces in inches, or a rough size (`approx_sq_ft`, or `approx_linear_ft` plus `approx_depth_in`). It leads with three ballpark budget options when supplier catalogs are in the database or the data directory. A final estimate uses a measured takeoff (pieces or `sq_ft_override`) and the price book; budget options are optional. Deposit and card-fee rules are the same in both stages: send `customer_relationship` (`new` or `repeat`) plus `customer_type` (`homeowner`, `contractor`, or `business`) so terms can be picked automatically (lump sum at 10 sq ft or less, 50/50 for a repeat customer, 60/40 for a new contractor or a larger job). The card fee is the tenant's `payment.card_fee_bps` and applies only as a displayed card total; cash or Zelle is the base total. Each budget option cites the supplier color name, list, and page. Supplier unit costs are never returned.
+- `POST /v1/estimate/check`: validates and prices an estimate request without saving it. Without an API key it prices at a sell rate only (cost-plus, `slab_unit_cost_cents`, and `supplier_tax_bps` return 403), returns totals only (the `internal_breakdown` field is omitted), and is rate limited per client address (429 with `Retry-After`). With a valid `X-API-Key` for the same tenant it also allows cost-plus and returns `internal_breakdown`; a key for another tenant is 403 and a wrong key is 401. Send `stage` (`preliminary` or `final`; default is preliminary when no drawing or measured takeoff is attached). A preliminary estimate accepts pieces in inches, or a rough size (`approx_sq_ft`, or `approx_linear_ft` plus `approx_depth_in`). It leads with three ballpark budget options when supplier catalogs are in the database or the data directory. A final estimate uses a measured takeoff (pieces or `sq_ft_override`) and the price book; budget options are optional. Deposit and card-fee rules are the same in both stages: send `customer_relationship` (`new` or `repeat`) plus `customer_type` (`homeowner`, `contractor`, or `business`) so terms can be picked automatically (lump sum at 10 sq ft or less, 50/50 for a repeat customer, 60/40 for a new contractor or a larger job). The card fee is the tenant's `payment.card_fee_bps` and applies only as a displayed card total; cash or Zelle is the base total. Each budget option cites the supplier color name, list, and page. Supplier unit costs are never returned.
 - `POST /v1/quotes`: same JSON body as the check endpoint. Prices it again and stores a draft. The row keeps the price-list id and the inputs, so a later PDF is the saved quote, not a new price.
 - `GET /v1/quotes` and `GET /v1/quotes/{id}`: the tenant's quotes.
 - `POST /v1/quotes/{id}/approve`: human approval. A high-severity review flag refuses it.

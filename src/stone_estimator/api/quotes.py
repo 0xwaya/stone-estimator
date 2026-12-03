@@ -24,6 +24,7 @@ from stone_estimator.pipeline.pricing import price_quote
 from stone_estimator.pipeline.render import RenderError, load_brand_profile, render_quote_pdf
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import TaxConfigError, load_tax_table
+from stone_estimator.stone.config_store import brand_files_from_store
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ def quote_pdf(quote_id: int, ctx: Auth, settings: SettingsDep, draft: bool = Fal
             brand,
             allow_draft=not quote.approved,
             brand_dir=tenant_dir(settings.data_dir, ctx.tenant_id),
+            brand_files=brand_files_from_store(ctx.tenant_id),
         )
     except RenderError as exc:
         message = str(exc)

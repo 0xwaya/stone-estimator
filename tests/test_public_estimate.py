@@ -61,8 +61,9 @@ def test_anonymous_cost_inputs_are_refused(extra: dict) -> None:
 def test_anonymous_rate_estimate_has_no_build_up() -> None:
     response = _client().post("/v1/estimate/check", json=_body("t001"))
     assert response.status_code == 200
-    assert response.json()["internal_breakdown"] == []
-    assert response.json()["total_cents"] > 0
+    body = response.json()
+    assert "internal_breakdown" not in body
+    assert body["total_cents"] > 0
 
 
 def test_keyed_cost_plus_returns_build_up(world: World) -> None:  # noqa: F811

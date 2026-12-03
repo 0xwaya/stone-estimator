@@ -10,11 +10,13 @@ footer band. A long quote may continue onto a second page; the footer repeats.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from xml.sax.saxutils import escape
 
 import yaml
@@ -127,14 +129,27 @@ def _font_folders(brand_dir: Path | None) -> list[Path]:
 
 
 def _explicit_font_file(brand_dir: Path | None, relative: str | None) -> Path | None:
-    """Resolve a file named in the profile, relative to the brand folder."""
-    if brand_dir is None or not relative:
+    """Resolve a file named in the profile, relative to the brand folder.
+
+    An absolute path is used when that file is present. Otherwise the file
+    name is looked up under ``brand/``, which is how a stored asset matches
+    a profile that recorded a path on another machine.
+    """
+    if not relative:
         return None
     raw = Path(relative)
+    candidates: list[Path] = []
     if raw.is_absolute():
-        return raw if raw.is_file() else None
-    for folder in _font_folders(brand_dir):
-        candidate = folder / raw
+        candidates.append(raw)
+    elif brand_dir is not None:
+        candidates.extend(folder / raw for folder in _font_folders(brand_dir))
+    if brand_dir is not None:
+        candidates.extend(folder / raw.name for folder in _font_folders(brand_dir))
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
         if candidate.is_file():
             return candidate
     return None
@@ -279,22 +294,48 @@ def _resolve_logo(logo_path: str | None, brand_dir: Path | None) -> Path | None:
     if not logo_path:
         return None
     raw = Path(logo_path)
-    candidates = [raw] if raw.is_absolute() else []
-    if brand_dir is not None and not raw.is_absolute():
+    candidates: list[Path] = []
+    if raw.is_absolute():
+        candidates.append(raw)
+    elif brand_dir is not None:
         candidates.extend([brand_dir / raw, brand_dir / "brand" / raw.name])
-    elif raw.is_absolute():
-        candidates = [raw]
+    if brand_dir is not None:
+        candidates.extend([brand_dir / "brand" / raw.name, brand_dir / raw.name])
+    seen: set[Path] = set()
     for path in candidates:
+        if path in seen:
+            continue
+        seen.add(path)
         if path.is_file():
             return path
     return None
 
 
 def load_brand_profile(data_dir: Path, tenant_id: str) -> BrandProfile:
+    """Load branding from the database when a row exists, else from YAML."""
+    from stone_estimator.stone.config_store import branding_from_store
+
+    stored = branding_from_store(tenant_id)
+    if isinstance(stored, BrandProfile):
+        return stored
     path = tenant_dir(data_dir, tenant_id) / "branding.yaml"
     if not path.is_file():
         raise RenderError(f"no branding config for tenant {tenant_id!r}")
     return BrandProfile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def _materialize_brand_files(root: Path, files: Mapping[str, bytes]) -> Path:
+    """Write stored brand files under ``root/brand`` and return ``root``."""
+    folder = root / "brand"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in files.items():
+        rel = Path(name)
+        if rel.is_absolute() or ".." in rel.parts:
+            continue
+        dest = folder / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    return root
 
 
 def _xml(value: str) -> str:
@@ -1016,6 +1057,7 @@ def render_quote_pdf(
     brand: BrandProfile,
     allow_draft: bool = False,
     brand_dir: Path | None = None,
+    brand_files: Mapping[str, bytes] | None = None,
 ) -> bytes:
     """Render a quote to PDF bytes using the tenant's BrandProfile.
 
@@ -1023,10 +1065,29 @@ def render_quote_pdf(
     marked DRAFT. Internal cost build-up is never rendered.
 
     ``brand_dir`` is the tenant directory that holds ``branding.yaml``. Fonts and
-    the logo are read from ``brand_dir/brand`` when the profile names them. A missing
-    or unloadable font falls back to Helvetica and Helvetica-Bold, never an oblique
-    face. Nothing about a real shop is hardcoded.
+    the logo are read from ``brand_dir/brand`` when the profile names them.
+    ``brand_files`` are stored assets (name relative to ``brand/`` -> bytes). When
+    they are passed, they are used instead of a local ``brand/`` directory. A
+    missing or unloadable font falls back to Helvetica and Helvetica-Bold, never
+    an oblique face. Nothing about a real shop is hardcoded.
     """
+    asset_dir: TemporaryDirectory[str] | None = None
+    if brand_files:
+        asset_dir = TemporaryDirectory(prefix="brand-assets-")
+        brand_dir = _materialize_brand_files(Path(asset_dir.name), brand_files)
+    try:
+        return _render_quote_pdf(quote, brand, allow_draft, brand_dir)
+    finally:
+        if asset_dir is not None:
+            asset_dir.cleanup()
+
+
+def _render_quote_pdf(
+    quote: Quote,
+    brand: BrandProfile,
+    allow_draft: bool,
+    brand_dir: Path | None,
+) -> bytes:
     if not quote.approved and not allow_draft:
         raise RenderError("quote is not approved")
 

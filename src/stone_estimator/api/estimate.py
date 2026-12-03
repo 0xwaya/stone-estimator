@@ -14,7 +14,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 from stone_estimator.config import Settings, get_settings
 from stone_estimator.db.deps import TenantContext, optional_api_key
@@ -112,9 +112,19 @@ class CheckResponse(BaseModel):
     cash_or_zelle_total_cents: int | None = None
     card_option: CardOption | None = None
     budget_options: BudgetOptionsPayload | None = None
+    # Present in the JSON only for a key of the same tenant. Anonymous responses
+    # omit the field rather than sending an empty list.
+    include_internal: bool = Field(default=False, exclude=True)
     internal_breakdown: list[LineItem] = Field(default_factory=list)
     warnings: list[ReviewFlag] = Field(default_factory=list)
     blocks_approval: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_internal_unless_keyed(self, handler):
+        data = handler(self)
+        if not self.include_internal:
+            data.pop("internal_breakdown", None)
+        return data
 
 
 def _clean(value: str | None) -> str | None:
@@ -287,11 +297,11 @@ def check_estimate(
 
 
 def run_estimate_check(request: QuoteRequest, settings: Settings, *, keyed: bool) -> CheckResponse:
-    """Price a request. The internal build-up is returned only when ``keyed``."""
+    """Price a request. The internal build-up is in the JSON only when ``keyed``."""
     response = _price_check(request, settings)
-    if keyed or not response.internal_breakdown:
-        return response
-    return response.model_copy(update={"internal_breakdown": []})
+    if keyed:
+        return response.model_copy(update={"include_internal": True})
+    return response.model_copy(update={"internal_breakdown": [], "include_internal": False})
 
 
 def _price_check(request: QuoteRequest, settings: Settings) -> CheckResponse:

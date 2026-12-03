@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
 )
@@ -100,6 +101,60 @@ class SupplierCatalogRow(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     effective_on: Mapped[date] = mapped_column(Date)
     payload: Mapped[dict] = mapped_column(JSON)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TenantPricebookRow(Base):
+    """Imported price book for one tenant.
+
+    ``payload`` is the parsed pricebook.yaml, including ``cost_plus`` when the
+    file has it. That block is internal. Do not copy this column into a
+    customer-facing response.
+    """
+
+    __tablename__ = "tenant_pricebooks"
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_tenant_pricebooks_tenant"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    payload: Mapped[dict] = mapped_column(JSON)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TenantBrandingRow(Base):
+    """Imported branding.yaml for one tenant. Logos and fonts are separate rows."""
+
+    __tablename__ = "tenant_branding"
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_tenant_branding_tenant"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    payload: Mapped[dict] = mapped_column(JSON)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TenantBrandAssetRow(Base):
+    """One file from ``tenants/<id>/brand/`` (font, logo, seal, or other).
+
+    ``asset_name`` is the path relative to that folder, so ``logo_path`` and
+    ``*_font_file`` still resolve by file name.
+    """
+
+    __tablename__ = "tenant_brand_assets"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "asset_name", name="uq_tenant_brand_assets_tenant_name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    asset_name: Mapped[str] = mapped_column(String(200))
+    content: Mapped[bytes] = mapped_column(LargeBinary)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

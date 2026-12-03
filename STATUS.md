@@ -21,7 +21,7 @@ Security fix (PR #14, `cursor/hide-internal-breakdown-23fc`): anonymous `POST /v
 
 Still open on the public side: `GET /estimate?tenant_id=...` shows any tenant's sell band and add-on prices, and the `example` demo tenant is not blocked in production.
 
-Real branding, fonts, and the price book are still files. Vercel has no private persistent disk, so `t001` PDFs return 404 ("no branding config") on the live site, and the price book (including its cost-plus block) is the copy in the repo. Where tenant config lives in production is an open decision; see [docs/production-plan.md](docs/production-plan.md#8-open-questions) question 12.
+Tenant price book, branding, and `brand/` files can be imported into Postgres (`tenant_pricebooks`, `tenant_branding`, `tenant_brand_assets`, forced row-level security) with `python -m stone_estimator.stone.import_db_config`. The app reads those rows when they exist and otherwise uses the files. This change does not write to the production database. Run the migration and the import with the owner URL and the app-role URL before the live site will see them. Anonymous `POST /v1/estimate/check` omits `internal_breakdown` instead of returning an empty list.
 
 ## Current state (Nov 19, 2026)
 
