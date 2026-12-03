@@ -14,6 +14,8 @@ from stone_estimator.db.models import (
     QuoteRow,
     SupplierCatalogRow,
     Tenant,
+    TenantBrandFileRow,
+    TenantPricebookRow,
 )
 from stone_estimator.db.repository import TenantRepository, create_tenant
 from stone_estimator.db.session import (
@@ -32,7 +34,9 @@ __all__ = [
     "QuoteRow",
     "SupplierCatalogRow",
     "Tenant",
+    "TenantBrandFileRow",
     "TenantContext",
+    "TenantPricebookRow",
     "TenantRepository",
     "bind_tenant",
     "create_tenant",

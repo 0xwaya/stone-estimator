@@ -95,7 +95,6 @@ def test_rls_migration_names_every_tenant_table() -> None:
         "customers",
         "quotes",
         "supplier_catalogs",
-        "tenant_brand_assets",
-        "tenant_branding",
+        "tenant_brand_files",
         "tenant_pricebooks",
     }

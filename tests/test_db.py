@@ -137,8 +137,7 @@ def test_alembic_upgrade_matches_models(tmp_path: Path) -> None:
         "api_keys",
         "supplier_catalogs",
         "tenant_pricebooks",
-        "tenant_branding",
-        "tenant_brand_assets",
+        "tenant_brand_files",
     } <= tables
     quote_cols = {col["name"] for col in inspect(upgraded).get_columns("quotes")}
     assert {"price_list_id", "approved_at", "approved_by_key_id"} <= quote_cols

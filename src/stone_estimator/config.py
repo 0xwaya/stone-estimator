@@ -1,5 +1,6 @@
 """Application settings, loaded from environment variables and an optional .env file."""
 
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +23,9 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Stone Estimator"
+    # Shown on the privacy page. Set STONE_ESTIMATOR_PRIVACY_CONTACT to a monitored mailbox.
+    operator_name: str = "Wayalabs LLC"
+    privacy_contact: str | None = None
     environment: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
     # Directory holding tax rates and per-tenant data (tenants/<id>/pricebook.yaml, branding.yaml).
@@ -57,7 +61,20 @@ class Settings(BaseSettings):
     client_ip_header: str | None = None
     # TODO: LLM provider settings and storage bucket once those layers exist.
 
-    @field_validator("migration_database_url", "api_key", "client_ip_header", mode="before")
+    @property
+    def database_config_required(self) -> bool:
+        """True where tenant config (price book, branding) must come from the database.
+
+        Production, and any Vercel deployment. There the data directory is whatever was
+        bundled with the app, so reading config from it would quietly serve the wrong
+        book or a book without its private settings. Elsewhere, a tenant with no
+        database rows reads its files.
+        """
+        return self.environment == "production" or bool(os.environ.get("VERCEL"))
+
+    @field_validator(
+        "migration_database_url", "api_key", "client_ip_header", "privacy_contact", mode="before"
+    )
     @classmethod
     def _blank_optional(cls, value: object) -> object:
         if value is None or (isinstance(value, str) and not value.strip()):

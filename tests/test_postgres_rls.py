@@ -205,7 +205,12 @@ def seed(pg: Postgres) -> Iterator[Seed]:
         )
     yield Seed(customer_ids=ids)
     with pg.admin.begin() as conn:
-        conn.execute(text("TRUNCATE api_keys, quotes, customers, tenants RESTART IDENTITY CASCADE"))
+        conn.execute(
+            text(
+                "TRUNCATE api_keys, quotes, customers, tenant_pricebooks, "
+                "tenant_brand_files, tenants RESTART IDENTITY CASCADE"
+            )
+        )
 
 
 def test_policies_forced_for_non_owner_app_role(pg: Postgres) -> None:
@@ -300,6 +305,66 @@ def test_api_keys_follow_tenant_rls(pg: Postgres, seed: Seed) -> None:
     with pg.admin.connect() as conn:
         names = conn.execute(text("SELECT tenant_id, name FROM api_keys ORDER BY tenant_id")).all()
     assert names == [("tenant-a", "a"), ("tenant-b", "b")]
+
+
+def test_tenant_config_tables_follow_tenant_rls(pg: Postgres, seed: Seed) -> None:
+    del seed
+    with pg.admin.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO tenant_pricebooks (tenant_id, payload, sha256, imported_at) VALUES
+                    ('tenant-a', CAST('{"who": "a"}' AS json), 'a', CURRENT_TIMESTAMP),
+                    ('tenant-b', CAST('{"who": "b"}' AS json), 'b', CURRENT_TIMESTAMP)
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO tenant_brand_files
+                    (tenant_id, path, content, sha256, size_bytes, imported_at) VALUES
+                    ('tenant-a', 'branding.yaml', 'a', 'a', 1, CURRENT_TIMESTAMP),
+                    ('tenant-b', 'branding.yaml', 'b', 'b', 1, CURRENT_TIMESTAMP)
+                """
+            )
+        )
+    with _bound(pg.app, "tenant-a") as conn:
+        books = conn.execute(text("SELECT tenant_id FROM tenant_pricebooks")).scalars().all()
+        files = conn.execute(text("SELECT tenant_id FROM tenant_brand_files")).scalars().all()
+        assert books == ["tenant-a"]
+        assert files == ["tenant-a"]
+        with pytest.raises(DBAPIError, match="row-level security"):
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO tenant_pricebooks (tenant_id, payload, sha256, imported_at)
+                    VALUES ('tenant-b', CAST('{}' AS json), 'x', CURRENT_TIMESTAMP)
+                    """
+                )
+            )
+    with _bound(pg.app, "tenant-a") as conn:
+        with pytest.raises(DBAPIError, match="row-level security"):
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO tenant_brand_files
+                        (tenant_id, path, content, sha256, size_bytes, imported_at)
+                    VALUES ('tenant-b', 'brand/x.png', 'x', 'x', 1, CURRENT_TIMESTAMP)
+                    """
+                )
+            )
+    with _bound(pg.app, "tenant-a") as conn:
+        conn.execute(text("UPDATE tenant_pricebooks SET sha256 = 'changed'"))
+        conn.execute(text("DELETE FROM tenant_brand_files"))
+        conn.commit()
+    with pg.admin.connect() as conn:
+        left = conn.execute(
+            text("SELECT tenant_id, sha256 FROM tenant_pricebooks ORDER BY tenant_id")
+        ).all()
+        files = conn.execute(text("SELECT tenant_id FROM tenant_brand_files")).scalars().all()
+    assert left == [("tenant-a", "changed"), ("tenant-b", "b")]
+    assert files == ["tenant-b"]
 
 
 def test_app_role_can_insert_only_its_bound_tenant(pg: Postgres) -> None:
@@ -465,8 +530,7 @@ def test_force_rls_applies_to_non_superuser_owner(pg: Postgres, seed: Seed) -> N
         "customers",
         "quotes",
         "supplier_catalogs",
-        "tenant_brand_assets",
-        "tenant_branding",
+        "tenant_brand_files",
         "tenant_pricebooks",
         "tenants",
     )
@@ -558,6 +622,52 @@ def test_request_binds_tenant_and_hides_other_rows(pg: Postgres, seed: Seed, mon
         get_settings.cache_clear()
 
 
+def test_import_as_app_role_then_production_reads_only_the_database(
+    pg: Postgres, seed: Seed, monkeypatch, tmp_path
+) -> None:
+    del seed
+    from stone_estimator.import_tenant_config import main as import_main
+    from stone_estimator.tenant_config import load_tenant_pricebook, tenant_brand
+    from tests.test_tenant_config import make_kit
+
+    root = make_kit(tmp_path / "private", "tenant-a")
+    monkeypatch.setenv("STONE_ESTIMATOR_DATABASE_URL", pg.app_url)
+    monkeypatch.setenv("STONE_ESTIMATOR_APP_DB_ROLE", pg.role)
+    monkeypatch.setenv("STONE_ESTIMATOR_ENVIRONMENT", "production")
+    monkeypatch.setenv("STONE_ESTIMATOR_DATA_DIR", str(tmp_path / "no-files"))
+    get_settings.cache_clear()
+    dispose_engine()
+    try:
+        assert import_main(["--tenant", "tenant-a", "--data-dir", str(root)]) == 0
+        assert import_main(["--tenant", "tenant-a", "--data-dir", str(root)]) == 0
+        settings = get_settings()
+        assert settings.database_config_required
+        assert load_tenant_pricebook(settings, "tenant-a").cost_plus is not None
+        with tenant_brand(settings, "tenant-a") as (brand, brand_dir):
+            assert brand.logo_path == "logo.png"
+            assert (brand_dir / "brand" / "Vera.ttf").is_file()
+        with pytest.raises(Exception, match="no price book"):
+            load_tenant_pricebook(settings, "tenant-b")
+    finally:
+        dispose_engine()
+        get_settings.cache_clear()
+
+
+def test_job_type_defaults_and_is_constrained_on_postgres(pg: Postgres, seed: Seed) -> None:
+    del seed
+    with pg.admin.begin() as conn:
+        types = conn.execute(text("SELECT DISTINCT job_type FROM quotes")).scalars().all()
+    assert types == ["countertops"]
+    with pytest.raises(IntegrityError), pg.admin.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO quotes (tenant_id, status, job_type, total_cents, snapshot, "
+                "created_at) VALUES ('tenant-a', 'draft', 'roofing', 1, CAST('{}' AS json), "
+                "CURRENT_TIMESTAMP)"
+            )
+        )
+
+
 def test_alembic_downgrade_removes_policies_and_upgrade_restores_them(pg: Postgres) -> None:
     def policies(engine: Engine) -> set[str]:
         with engine.connect() as conn:
@@ -579,8 +689,7 @@ def test_alembic_downgrade_removes_policies_and_upgrade_restores_them(pg: Postgr
         "customers",
         "quotes",
         "supplier_catalogs",
-        "tenant_brand_assets",
-        "tenant_branding",
+        "tenant_brand_files",
         "tenant_pricebooks",
         "tenants",
     }
@@ -592,8 +701,7 @@ def test_alembic_downgrade_removes_policies_and_upgrade_restores_them(pg: Postgr
         assert "api_keys" not in tables
         assert "supplier_catalogs" not in tables
         assert "tenant_pricebooks" not in tables
-        assert "tenant_branding" not in tables
-        assert "tenant_brand_assets" not in tables
+        assert "tenant_brand_files" not in tables
         command.downgrade(pg.alembic, "base")
         assert set(inspect(pg.admin).get_table_names()) <= {"alembic_version"}
     finally:
@@ -603,8 +711,7 @@ def test_alembic_downgrade_removes_policies_and_upgrade_restores_them(pg: Postgr
         "customers",
         "quotes",
         "supplier_catalogs",
-        "tenant_brand_assets",
-        "tenant_branding",
+        "tenant_brand_files",
         "tenant_pricebooks",
         "tenants",
     }

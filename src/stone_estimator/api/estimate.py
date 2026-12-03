@@ -13,11 +13,12 @@ requires ``X-API-Key``.
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_serializer
 
 from stone_estimator.config import Settings, get_settings
-from stone_estimator.db.deps import TenantContext, optional_api_key
+from stone_estimator.db.deps import TenantContext, optional_api_key, raise_if_database_unavailable
 from stone_estimator.pipeline.models import (
     EstimateStage,
     LineItem,
@@ -30,7 +31,7 @@ from stone_estimator.pipeline.models import (
     TermsKind,
     resolve_stage,
 )
-from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, load_pricebook
+from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError
 from stone_estimator.pipeline.pricing import job_sq_ft, price_quote
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import TaxConfigError, TaxTable, load_tax_table
@@ -41,6 +42,7 @@ from stone_estimator.stone.needs_size import (
     cited_stone_needs_size,
     needs_size_review_flag,
 )
+from stone_estimator.tenant_config import load_tenant_pricebook
 
 router = APIRouter(prefix="/v1/estimate", tags=["estimate"])
 
@@ -280,11 +282,12 @@ def check_estimate(
     http_request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
     ctx: Annotated[TenantContext | None, Depends(optional_keyed_context)],
-) -> CheckResponse:
+) -> Response:
     """Price an estimate. Anonymous callers get customer-facing totals only.
 
-    With a valid ``X-API-Key`` for the same tenant the response also carries the
-    internal cost build-up and cost-plus pricing is allowed.
+    With a valid ``X-API-Key`` for the same tenant the response also carries
+    ``internal_breakdown`` (the internal cost build-up) and cost-plus pricing is
+    allowed. Without a key the ``internal_breakdown`` key is absent from the JSON.
     """
     if ctx is None:
         enforce_public_rate_limit(http_request, settings)
@@ -293,7 +296,10 @@ def check_estimate(
             raise HTTPException(status_code=403, detail=problem)
     elif request.tenant_id != ctx.tenant_id:
         raise HTTPException(status_code=403, detail="tenant_id does not match the API key")
-    return run_estimate_check(request, settings, keyed=ctx is not None)
+    result = run_estimate_check(request, settings, keyed=ctx is not None)
+    if ctx is None:
+        return JSONResponse(result.model_dump(mode="json", exclude={"internal_breakdown"}))
+    return JSONResponse(result.model_dump(mode="json"))
 
 
 def run_estimate_check(request: QuoteRequest, settings: Settings, *, keyed: bool) -> CheckResponse:
@@ -307,9 +313,12 @@ def run_estimate_check(request: QuoteRequest, settings: Settings, *, keyed: bool
 def _price_check(request: QuoteRequest, settings: Settings) -> CheckResponse:
     stage = resolve_stage(request)
     try:
-        book = load_pricebook(settings.data_dir, request.tenant_id)
+        book = load_tenant_pricebook(settings, request.tenant_id)
     except PricingConfigError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise_if_database_unavailable(exc)
+        raise
 
     try:
         tax_table = load_tax_table(settings.data_dir)

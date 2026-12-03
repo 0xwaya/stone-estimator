@@ -9,12 +9,12 @@ price-list rows are never fields on this form.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -24,11 +24,15 @@ from stone_estimator.pipeline.models import (
     CustomerRelationship,
     CustomerType,
     EstimateStage,
+    JobType,
     MaterialCategory,
     QuoteRequest,
 )
-from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError, load_pricebook
+from stone_estimator.pipeline.pricebook import PriceBook, PricingConfigError
 from stone_estimator.pipeline.pricing import round_sq_ft
+from stone_estimator.tenant_config import load_tenant_pricebook
+
+logger = logging.getLogger(__name__)
 
 # Used when the form leaves a quote detail blank so a ballpark can still run.
 # Saving refuses these sentinels until a person fills the real values in.
@@ -118,9 +122,16 @@ def money_label(cents: int) -> str:
     return f"{sign}${cents // 100:,}.{cents % 100:02d}"
 
 
-def list_price_books(data_dir: Path) -> list[str]:
-    """Tenant ids that have a price book file. Shop names are not included."""
-    root = data_dir / "tenants"
+def list_price_books(settings: Settings) -> list[str]:
+    """Tenant ids offered in the price-book menu. Shop names are not included.
+
+    Where config comes from the database, row-level security keeps one tenant from
+    listing the others, so the menu is the default tenant alone. Elsewhere it is every
+    tenant folder that has a price book file.
+    """
+    if settings.database_config_required:
+        return [settings.default_tenant_id]
+    root = settings.data_dir / "tenants"
     if not root.is_dir():
         return []
     found: list[str] = []
@@ -175,6 +186,7 @@ def _base_values(raw: Mapping[str, object], settings: Settings) -> dict[str, str
             _text(raw, "customer_relationship") or CustomerRelationship.REPEAT.value
         ),
         "customer_name": _text(raw, "customer_name"),
+        "job_type": _text(raw, "job_type") or JobType.COUNTERTOPS.value,
         "project_name": _text(raw, "project_name"),
         "project_address": _text(raw, "project_address"),
         "project_state": _text(raw, "project_state").upper(),
@@ -279,13 +291,17 @@ def _load_book(tenant_id: str, settings: Settings, errors: list[str]) -> PriceBo
         errors.append("Price book id uses letters, digits, '_' or '-' only.")
         return None
     try:
-        return load_pricebook(settings.data_dir, tenant_id)
+        return load_tenant_pricebook(settings, tenant_id)
     except PricingConfigError as exc:
         message = str(exc)
         if message.startswith("no price book"):
             errors.append("No price book is on file for that id.")
         else:
             errors.append("That price book can't be used for an estimate.")
+        return None
+    except Exception:
+        logger.exception("could not read the price book for tenant %s", tenant_id)
+        errors.append("Price books can't be read right now. Try again shortly.")
         return None
 
 
@@ -426,6 +442,7 @@ def prepare_form(
         _limited(values[key], label, errors)
     _choice(values["material_category"], {item.value for item in _MATERIALS}, "material", errors)
     _choice(values["thickness"], set(_THICKNESS), "thickness", errors)
+    _choice(values["job_type"], {item.value for item in JobType}, "job type", errors)
     _choice(
         values["customer_type"],
         {item.value for item in CustomerType},
@@ -468,7 +485,7 @@ def prepare_form(
         pieces=pieces,
         addons=addons,
         book_prices=book_prices,
-        price_books=list_price_books(settings.data_dir),
+        price_books=list_price_books(settings),
         price_list_id=price_list_id,
         size_note="" if piece_errors else _size_note(parsed),
         price_filled=filled,
@@ -493,6 +510,7 @@ def _with_request(state: FormState, parsed: list[dict]) -> FormState:
     data: dict = {
         "tenant_id": values["tenant_id"],
         "customer": {"name": values["customer_name"] or PLACEHOLDER_NAME},
+        "job_type": values["job_type"],
         "project_name": values["project_name"] or PLACEHOLDER_PROJECT,
         "project_address": values["project_address"] or PLACEHOLDER_ADDRESS,
         "material_category": values["material_category"],
@@ -516,6 +534,7 @@ def _with_request(state: FormState, parsed: list[dict]) -> FormState:
     include = {
         "tenant_id",
         "customer",
+        "job_type",
         "project_name",
         "project_address",
         "project_state",

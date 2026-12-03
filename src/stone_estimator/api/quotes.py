@@ -10,7 +10,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, field_serializer
 
@@ -18,13 +18,13 @@ from stone_estimator.config import Settings, get_settings
 from stone_estimator.db.deps import TenantContext, require_api_key
 from stone_estimator.db.models import QuoteRow
 from stone_estimator.db.repository import NotFound, TenantRepository
-from stone_estimator.pipeline.models import Quote, QuoteRequest
-from stone_estimator.pipeline.pricebook import PricingConfigError, load_pricebook, tenant_dir
+from stone_estimator.pipeline.models import JobType, Quote, QuoteRequest
+from stone_estimator.pipeline.pricebook import PricingConfigError
 from stone_estimator.pipeline.pricing import price_quote
-from stone_estimator.pipeline.render import RenderError, load_brand_profile, render_quote_pdf
+from stone_estimator.pipeline.render import RenderError, render_quote_pdf
 from stone_estimator.pipeline.review import blocks_approval, review_quote
 from stone_estimator.pipeline.tax import TaxConfigError, load_tax_table
-from stone_estimator.stone.config_store import brand_files_from_store
+from stone_estimator.tenant_config import load_tenant_pricebook, tenant_brand
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class QuoteRecord(BaseModel):
     tenant_id: str
     quote_number: str | None
     status: str
+    job_type: JobType
     total_cents: int
     price_list_id: str | None
     created_at: datetime
@@ -63,6 +64,7 @@ def _record(row: QuoteRow) -> QuoteRecord:
         tenant_id=row.tenant_id,
         quote_number=row.quote_number,
         status=row.status,
+        job_type=JobType(row.job_type),
         total_cents=row.total_cents,
         price_list_id=row.price_list_id or quote.price_list_id,
         created_at=row.created_at,
@@ -85,7 +87,7 @@ def create_quote(body: QuoteRequest, ctx: Auth, settings: SettingsDep) -> QuoteR
     if body.tenant_id != ctx.tenant_id:
         raise HTTPException(status_code=403, detail="tenant_id does not match the API key")
     try:
-        book = load_pricebook(settings.data_dir, ctx.tenant_id)
+        book = load_tenant_pricebook(settings, ctx.tenant_id, session=ctx.session)
     except PricingConfigError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     try:
@@ -105,9 +107,12 @@ def create_quote(body: QuoteRequest, ctx: Auth, settings: SettingsDep) -> QuoteR
 
 
 @router.get("/quotes", response_model=list[QuoteRecord])
-def list_quotes(ctx: Auth) -> list[QuoteRecord]:
+def list_quotes(
+    ctx: Auth, job_type: Annotated[JobType | None, Query()] = None
+) -> list[QuoteRecord]:
+    """All of the tenant's quotes, or only one trade with ``?job_type=``."""
     repo = TenantRepository(ctx.session, ctx.tenant_id)
-    return [_record(row) for row in repo.list_quotes()]
+    return [_record(row) for row in repo.list_quotes(job_type)]
 
 
 @router.get("/quotes/{quote_id}", response_model=QuoteRecord)
@@ -141,14 +146,13 @@ def quote_pdf(quote_id: int, ctx: Auth, settings: SettingsDep, draft: bool = Fal
     if (row.status != "approved" or not quote.approved) and not draft:
         raise HTTPException(status_code=409, detail="quote is not approved")
     try:
-        brand = load_brand_profile(settings.data_dir, ctx.tenant_id)
-        pdf = render_quote_pdf(
-            quote,
-            brand,
-            allow_draft=not quote.approved,
-            brand_dir=tenant_dir(settings.data_dir, ctx.tenant_id),
-            brand_files=brand_files_from_store(ctx.tenant_id),
-        )
+        with tenant_brand(settings, ctx.tenant_id, session=ctx.session) as (brand, brand_dir):
+            pdf = render_quote_pdf(
+                quote,
+                brand,
+                allow_draft=not quote.approved,
+                brand_dir=brand_dir,
+            )
     except RenderError as exc:
         message = str(exc)
         status = 409 if "not approved" in message else 404

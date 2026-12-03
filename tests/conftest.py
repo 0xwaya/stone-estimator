@@ -1,3 +1,4 @@
+import os
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -23,9 +24,18 @@ def example_book() -> PriceBook:
     return load_pricebook(DATA_DIR, "example")
 
 
+PRIVATE_DATA_DIR_ENV = "STONE_ESTIMATOR_PRIVATE_DATA_DIR"
+
+
 @pytest.fixture
 def t001_book() -> PriceBook:
-    return load_pricebook(DATA_DIR, "t001")
+    """The first tenant's book. The repo copy has no cost-plus settings.
+
+    Set STONE_ESTIMATOR_PRIVATE_DATA_DIR to the private data folder to run the
+    cost-plus regression cases against the full book. Without it they are skipped.
+    """
+    private = os.environ.get(PRIVATE_DATA_DIR_ENV)
+    return load_pricebook(Path(private) if private else DATA_DIR, "t001")
 
 
 @pytest.fixture

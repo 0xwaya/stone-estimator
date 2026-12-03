@@ -203,6 +203,12 @@
         </div>
         <label for="customer_name">Customer name <span class="optional">for the quote</span></label>
         <input id="customer_name" name="customer_name" autocomplete="name" value="{{ values.customer_name }}" maxlength="200">
+        <label for="job_type">Job type</label>
+        <select id="job_type" name="job_type">
+          {% for value, label in [("countertops", "Countertops"), ("bathroom", "Bathroom"), ("flooring", "Flooring"), ("general_remodel", "General remodel"), ("house_modification", "House modification")] %}
+          <option value="{{ value }}" {% if values.job_type == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
         <label for="project_name">Project</label>
         <input id="project_name" name="project_name" autocomplete="off" value="{{ values.project_name }}" maxlength="200">
         <label for="project_address">Project address</label>

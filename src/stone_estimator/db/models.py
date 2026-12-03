@@ -10,16 +10,20 @@ from datetime import UTC, date, datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     LargeBinary,
     String,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from stone_estimator.pipeline.models import JobType
 
 
 def _now() -> datetime:
@@ -62,6 +66,11 @@ class QuoteRow(Base):
             ["customers.tenant_id", "customers.id"],
             name="fk_quotes_customer_same_tenant",
         ),
+        CheckConstraint(
+            "job_type IN (" + ", ".join(f"'{item.value}'" for item in JobType) + ")",
+            name="ck_quotes_job_type",
+        ),
+        Index("ix_quotes_tenant_job_type", "tenant_id", "job_type"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -71,6 +80,9 @@ class QuoteRow(Base):
     customer_id: Mapped[int | None] = mapped_column(Integer)
     quote_number: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(20), default="draft")
+    job_type: Mapped[str] = mapped_column(
+        String(32), default=JobType.COUNTERTOPS.value, server_default=JobType.COUNTERTOPS.value
+    )
     total_cents: Mapped[int] = mapped_column(Integer)
     price_list_id: Mapped[str | None] = mapped_column(String(64))
     snapshot: Mapped[dict] = mapped_column(JSON, doc="Frozen priced Quote; never recomputed")
@@ -105,11 +117,10 @@ class SupplierCatalogRow(Base):
 
 
 class TenantPricebookRow(Base):
-    """Imported price book for one tenant.
+    """A tenant's full price book, including the private cost-plus settings.
 
-    ``payload`` is the parsed pricebook.yaml, including ``cost_plus`` when the
-    file has it. That block is internal. Do not copy this column into a
-    customer-facing response.
+    ``payload`` is a validated ``PriceBook``. It is read only by the server. The
+    cost-plus block inside it must never reach a customer-facing response.
     """
 
     __tablename__ = "tenant_pricebooks"
@@ -120,41 +131,28 @@ class TenantPricebookRow(Base):
         String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
     )
     payload: Mapped[dict] = mapped_column(JSON)
+    sha256: Mapped[str] = mapped_column(String(64))
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
-class TenantBrandingRow(Base):
-    """Imported branding.yaml for one tenant. Logos and fonts are separate rows."""
+class TenantBrandFileRow(Base):
+    """One file of a tenant's brand kit: ``branding.yaml`` or ``brand/<file>``.
 
-    __tablename__ = "tenant_branding"
-    __table_args__ = (UniqueConstraint("tenant_id", name="uq_tenant_branding_tenant"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    tenant_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
-    )
-    payload: Mapped[dict] = mapped_column(JSON)
-    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-
-
-class TenantBrandAssetRow(Base):
-    """One file from ``tenants/<id>/brand/`` (font, logo, seal, or other).
-
-    ``asset_name`` is the path relative to that folder, so ``logo_path`` and
-    ``*_font_file`` still resolve by file name.
+    The layout mirrors the tenant folder, so the PDF renderer reads the same
+    structure whether it came from disk or from here.
     """
 
-    __tablename__ = "tenant_brand_assets"
-    __table_args__ = (
-        UniqueConstraint("tenant_id", "asset_name", name="uq_tenant_brand_assets_tenant_name"),
-    )
+    __tablename__ = "tenant_brand_files"
+    __table_args__ = (UniqueConstraint("tenant_id", "path", name="uq_tenant_brand_files_path"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     tenant_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
     )
-    asset_name: Mapped[str] = mapped_column(String(200))
+    path: Mapped[str] = mapped_column(String(200))
     content: Mapped[bytes] = mapped_column(LargeBinary)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
